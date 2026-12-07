@@ -1,0 +1,346 @@
+
+demo_platform-clang.ko:     file format elf32-littlearm
+
+
+Disassembly of section .text:
+
+00000000 <demo_rate_to_divider>:
+   0:	e3510000 	cmp	r1, #0
+   4:	03a00000 	moveq	r0, #0
+   8:	012fff1e 	bxeq	lr
+   c:	e92d4800 	push	{fp, lr}
+  10:	e1a03200 	lsl	r3, r0, #4
+  14:	e1a02001 	mov	r2, r1
+  18:	e1a01e20 	lsr	r1, r0, #28
+  1c:	e1a00003 	mov	r0, r3
+  20:	e3a03000 	mov	r3, #0
+  24:	ebfffffe 	bl	0 <__aeabi_uldivmod>
+			24: R_ARM_CALL	__aeabi_uldivmod
+  28:	e8bd8800 	pop	{fp, pc}
+
+0000002c <demo_get_fops>:
+  2c:	e59f0000 	ldr	r0, [pc]	; 34 <demo_get_fops+0x8>
+  30:	e12fff1e 	bx	lr
+  34:	00000000 	.word	0x00000000
+			34: R_ARM_ABS32	.rodata
+
+00000038 <demo_ioctl>:
+  38:	e92d48f0 	push	{r4, r5, r6, r7, fp, lr}
+  3c:	e24dd008 	sub	sp, sp, #8
+  40:	e59f01a0 	ldr	r0, [pc, #416]	; 1e8 <demo_ioctl+0x1b0>
+  44:	e3e05015 	mvn	r5, #21
+  48:	e5907000 	ldr	r7, [r0]
+  4c:	e3570000 	cmp	r7, #0
+  50:	0a000061 	beq	1dc <demo_ioctl+0x1a4>
+  54:	e1a06001 	mov	r6, r1
+  58:	e1a04002 	mov	r4, r2
+  5c:	e1a01002 	mov	r1, r2
+  60:	e1a0000d 	mov	r0, sp
+  64:	e3a02008 	mov	r2, #8
+  68:	ebfffffe 	bl	0 <__copy_from_user>
+			68: R_ARM_CALL	__copy_from_user
+  6c:	e3500000 	cmp	r0, #0
+  70:	1a000059 	bne	1dc <demo_ioctl+0x1a4>
+  74:	e3560007 	cmp	r6, #7
+  78:	8a000047 	bhi	19c <demo_ioctl+0x164>
+  7c:	e28f0000 	add	r0, pc, #0
+  80:	e790f106 	ldr	pc, [r0, r6, lsl #2]
+  84:	000000a4 	.word	0x000000a4
+			84: R_ARM_ABS32	.text
+  88:	00000124 	.word	0x00000124
+			88: R_ARM_ABS32	.text
+  8c:	000000dc 	.word	0x000000dc
+			8c: R_ARM_ABS32	.text
+  90:	000000f0 	.word	0x000000f0
+			90: R_ARM_ABS32	.text
+  94:	000000cc 	.word	0x000000cc
+			94: R_ARM_ABS32	.text
+  98:	0000014c 	.word	0x0000014c
+			98: R_ARM_ABS32	.text
+  9c:	00000178 	.word	0x00000178
+			9c: R_ARM_ABS32	.text
+  a0:	00000114 	.word	0x00000114
+			a0: R_ARM_ABS32	.text
+  a4:	e10f1000 	mrs	r1, CPSR
+  a8:	e3810080 	orr	r0, r1, #128	; 0x80
+  ac:	e121f000 	msr	CPSR_c, r0
+  b0:	e5970004 	ldr	r0, [r7, #4]
+  b4:	e5900000 	ldr	r0, [r0]
+  b8:	e5972004 	ldr	r2, [r7, #4]
+  bc:	e3800001 	orr	r0, r0, #1
+  c0:	e5820000 	str	r0, [r2]
+  c4:	e121f001 	msr	CPSR_c, r1
+  c8:	ea00003c 	b	1c0 <demo_ioctl+0x188>
+  cc:	e89d0003 	ldm	sp, {r0, r1}
+  d0:	e5c71025 	strb	r1, [r7, #37]	; 0x25
+  d4:	e5c70024 	strb	r0, [r7, #36]	; 0x24
+  d8:	ea000038 	b	1c0 <demo_ioctl+0x188>
+  dc:	e5970014 	ldr	r0, [r7, #20]
+  e0:	e5971018 	ldr	r1, [r7, #24]
+  e4:	e58d1000 	str	r1, [sp]
+  e8:	e58d0004 	str	r0, [sp, #4]
+  ec:	ea000033 	b	1c0 <demo_ioctl+0x188>
+  f0:	e59d2000 	ldr	r2, [sp]
+  f4:	e3520000 	cmp	r2, #0
+  f8:	0a000029 	beq	1a4 <demo_ioctl+0x16c>
+  fc:	e597100c 	ldr	r1, [r7, #12]
+ 100:	e3a03000 	mov	r3, #0
+ 104:	e1a00201 	lsl	r0, r1, #4
+ 108:	e1a01e21 	lsr	r1, r1, #28
+ 10c:	ebfffffe 	bl	0 <__aeabi_uldivmod>
+			10c: R_ARM_CALL	__aeabi_uldivmod
+ 110:	ea000024 	b	1a8 <demo_ioctl+0x170>
+ 114:	e89d0003 	ldm	sp, {r0, r1}
+ 118:	e1c712b0 	strh	r1, [r7, #32]
+ 11c:	e5c7001f 	strb	r0, [r7, #31]
+ 120:	ea000026 	b	1c0 <demo_ioctl+0x188>
+ 124:	e10f1000 	mrs	r1, CPSR
+ 128:	e3810080 	orr	r0, r1, #128	; 0x80
+ 12c:	e121f000 	msr	CPSR_c, r0
+ 130:	e5970004 	ldr	r0, [r7, #4]
+ 134:	e5900000 	ldr	r0, [r0]
+ 138:	e5972004 	ldr	r2, [r7, #4]
+ 13c:	e3c00001 	bic	r0, r0, #1
+ 140:	e5820000 	str	r0, [r2]
+ 144:	e121f001 	msr	CPSR_c, r1
+ 148:	ea00001c 	b	1c0 <demo_ioctl+0x188>
+ 14c:	e89d0006 	ldm	sp, {r1, r2}
+ 150:	e5d73024 	ldrb	r3, [r7, #36]	; 0x24
+ 154:	e3a00cff 	mov	r0, #65280	; 0xff00
+ 158:	e38004ff 	orr	r0, r0, #-16777216	; 0xff000000
+ 15c:	e0010000 	and	r0, r1, r0
+ 160:	e0221371 	eor	r1, r2, r1, ror r3
+ 164:	e04001a2 	sub	r0, r0, r2, lsr #3
+ 168:	e1e01001 	mvn	r1, r1
+ 16c:	e0800001 	add	r0, r0, r1
+ 170:	e58d0000 	str	r0, [sp]
+ 174:	ea000011 	b	1c0 <demo_ioctl+0x188>
+ 178:	e1d701df 	ldrsb	r0, [r7, #31]
+ 17c:	e1d712f0 	ldrsh	r1, [r7, #32]
+ 180:	e0810000 	add	r0, r1, r0
+ 184:	e59d1000 	ldr	r1, [sp]
+ 188:	e0c32190 	smull	r2, r3, r0, r1
+ 18c:	e1a00422 	lsr	r0, r2, #8
+ 190:	e1800c03 	orr	r0, r0, r3, lsl #24
+ 194:	e58d0000 	str	r0, [sp]
+ 198:	ea000008 	b	1c0 <demo_ioctl+0x188>
+ 19c:	e3e05018 	mvn	r5, #24
+ 1a0:	ea00000d 	b	1dc <demo_ioctl+0x1a4>
+ 1a4:	e3a00000 	mov	r0, #0
+ 1a8:	e3a010ff 	mov	r1, #255	; 0xff
+ 1ac:	e1c702b2 	strh	r0, [r7, #34]	; 0x22
+ 1b0:	e3811cff 	orr	r1, r1, #65280	; 0xff00
+ 1b4:	e0000001 	and	r0, r0, r1
+ 1b8:	e5971004 	ldr	r1, [r7, #4]
+ 1bc:	e581000c 	str	r0, [r1, #12]
+ 1c0:	e1a0100d 	mov	r1, sp
+ 1c4:	e1a00004 	mov	r0, r4
+ 1c8:	e3a02008 	mov	r2, #8
+ 1cc:	ebfffffe 	bl	0 <__copy_to_user>
+			1cc: R_ARM_CALL	__copy_to_user
+ 1d0:	e1a05000 	mov	r5, r0
+ 1d4:	e3500000 	cmp	r0, #0
+ 1d8:	13e05015 	mvnne	r5, #21
+ 1dc:	e1a00005 	mov	r0, r5
+ 1e0:	e28dd008 	add	sp, sp, #8
+ 1e4:	e8bd88f0 	pop	{r4, r5, r6, r7, fp, pc}
+ 1e8:	00000000 	.word	0x00000000
+			1e8: R_ARM_ABS32	.bss
+
+000001ec <demo_open>:
+ 1ec:	e59f0010 	ldr	r0, [pc, #16]	; 204 <demo_open+0x18>
+ 1f0:	e5901000 	ldr	r1, [r0]
+ 1f4:	e3a00000 	mov	r0, #0
+ 1f8:	e3510000 	cmp	r1, #0
+ 1fc:	03e00015 	mvneq	r0, #21
+ 200:	e12fff1e 	bx	lr
+ 204:	00000000 	.word	0x00000000
+			204: R_ARM_ABS32	.bss
+
+00000208 <demo_release>:
+ 208:	e3a00000 	mov	r0, #0
+ 20c:	e12fff1e 	bx	lr
+
+00000210 <demo_probe>:
+ 210:	e92d48f0 	push	{r4, r5, r6, r7, fp, lr}
+ 214:	e24dd008 	sub	sp, sp, #8
+ 218:	e3a020d0 	mov	r2, #208	; 0xd0
+ 21c:	e2807008 	add	r7, r0, #8
+ 220:	e1a04000 	mov	r4, r0
+ 224:	e3a01030 	mov	r1, #48	; 0x30
+ 228:	e3822902 	orr	r2, r2, #32768	; 0x8000
+ 22c:	e1a00007 	mov	r0, r7
+ 230:	ebfffffe 	bl	0 <devm_kmalloc>
+			230: R_ARM_CALL	devm_kmalloc
+ 234:	e3e0600b 	mvn	r6, #11
+ 238:	e3500000 	cmp	r0, #0
+ 23c:	0a000046 	beq	35c <demo_probe+0x14c>
+ 240:	e1a05000 	mov	r5, r0
+ 244:	e1a00004 	mov	r0, r4
+ 248:	e3a01c02 	mov	r1, #512	; 0x200
+ 24c:	e3a02000 	mov	r2, #0
+ 250:	ebfffffe 	bl	0 <platform_get_resource>
+			250: R_ARM_CALL	platform_get_resource
+ 254:	e1a01000 	mov	r1, r0
+ 258:	e1a00007 	mov	r0, r7
+ 25c:	ebfffffe 	bl	0 <devm_ioremap_resource>
+			25c: R_ARM_CALL	devm_ioremap_resource
+ 260:	e3500000 	cmp	r0, #0
+ 264:	e5850004 	str	r0, [r5, #4]
+ 268:	0a00003b 	beq	35c <demo_probe+0x14c>
+ 26c:	e59f00f4 	ldr	r0, [pc, #244]	; 368 <demo_probe+0x158>
+ 270:	e3a01000 	mov	r1, #0
+ 274:	e5854000 	str	r4, [r5]
+ 278:	e3a06000 	mov	r6, #0
+ 27c:	e585000c 	str	r0, [r5, #12]
+ 280:	e2850028 	add	r0, r5, #40	; 0x28
+ 284:	e5850028 	str	r0, [r5, #40]	; 0x28
+ 288:	e585002c 	str	r0, [r5, #44]	; 0x2c
+ 28c:	e1a00004 	mov	r0, r4
+ 290:	ebfffffe 	bl	0 <platform_get_irq>
+			290: R_ARM_CALL	platform_get_irq
+ 294:	e59f10d0 	ldr	r1, [pc, #208]	; 36c <demo_probe+0x15c>
+ 298:	e5850008 	str	r0, [r5, #8]
+ 29c:	e3a02000 	mov	r2, #0
+ 2a0:	e3a03000 	mov	r3, #0
+ 2a4:	e58d5004 	str	r5, [sp, #4]
+ 2a8:	e58d1000 	str	r1, [sp]
+ 2ac:	e59f10bc 	ldr	r1, [pc, #188]	; 370 <demo_probe+0x160>
+ 2b0:	ebfffffe 	bl	0 <request_threaded_irq>
+			2b0: R_ARM_CALL	request_threaded_irq
+ 2b4:	e3500000 	cmp	r0, #0
+ 2b8:	0a000006 	beq	2d8 <demo_probe+0xc8>
+ 2bc:	e1a07000 	mov	r7, r0
+ 2c0:	e5951008 	ldr	r1, [r5, #8]
+ 2c4:	e59f00a8 	ldr	r0, [pc, #168]	; 374 <demo_probe+0x164>
+ 2c8:	e1a02007 	mov	r2, r7
+ 2cc:	ebfffffe 	bl	0 <printk>
+			2cc: R_ARM_CALL	printk
+ 2d0:	e1a06007 	mov	r6, r7
+ 2d4:	ea000020 	b	35c <demo_probe+0x14c>
+ 2d8:	e5950004 	ldr	r0, [r5, #4]
+ 2dc:	e59f7094 	ldr	r7, [pc, #148]	; 378 <demo_probe+0x168>
+ 2e0:	e5806008 	str	r6, [r0, #8]
+ 2e4:	e3a0000a 	mov	r0, #10
+ 2e8:	e5971008 	ldr	r1, [r7, #8]
+ 2ec:	e12fff31 	blx	r1
+ 2f0:	e5950004 	ldr	r0, [r5, #4]
+ 2f4:	e5806008 	str	r6, [r0, #8]
+ 2f8:	e3a0000a 	mov	r0, #10
+ 2fc:	e5971008 	ldr	r1, [r7, #8]
+ 300:	e12fff31 	blx	r1
+ 304:	e5950004 	ldr	r0, [r5, #4]
+ 308:	e5806008 	str	r6, [r0, #8]
+ 30c:	e3a0000a 	mov	r0, #10
+ 310:	e5971008 	ldr	r1, [r7, #8]
+ 314:	e12fff31 	blx	r1
+ 318:	e5950004 	ldr	r0, [r5, #4]
+ 31c:	e5806008 	str	r6, [r0, #8]
+ 320:	e3a0000a 	mov	r0, #10
+ 324:	e5971008 	ldr	r1, [r7, #8]
+ 328:	e12fff31 	blx	r1
+ 32c:	e10f1000 	mrs	r1, CPSR
+ 330:	e3810080 	orr	r0, r1, #128	; 0x80
+ 334:	e121f000 	msr	CPSR_c, r0
+ 338:	e5950004 	ldr	r0, [r5, #4]
+ 33c:	e5900008 	ldr	r0, [r0, #8]
+ 340:	e5952004 	ldr	r2, [r5, #4]
+ 344:	e3800c01 	orr	r0, r0, #256	; 0x100
+ 348:	e5820008 	str	r0, [r2, #8]
+ 34c:	e59f0028 	ldr	r0, [pc, #40]	; 37c <demo_probe+0x16c>
+ 350:	e121f001 	msr	CPSR_c, r1
+ 354:	e5845014 	str	r5, [r4, #20]
+ 358:	e5805000 	str	r5, [r0]
+ 35c:	e1a00006 	mov	r0, r6
+ 360:	e28dd008 	add	sp, sp, #8
+ 364:	e8bd88f0 	pop	{r4, r5, r6, r7, fp, pc}
+ 368:	016e3600 	.word	0x016e3600
+ 36c:	0000001e 	.word	0x0000001e
+			36c: R_ARM_ABS32	.rodata.str1.1
+ 370:	000003d4 	.word	0x000003d4
+			370: R_ARM_ABS32	.text
+	...
+			374: R_ARM_ABS32	.rodata.str1.1
+			378: R_ARM_ABS32	arm_delay_ops
+			37c: R_ARM_ABS32	.bss
+
+00000380 <demo_remove>:
+ 380:	e92d4800 	push	{fp, lr}
+ 384:	e5901014 	ldr	r1, [r0, #20]
+ 388:	e10f2000 	mrs	r2, CPSR
+ 38c:	e3820080 	orr	r0, r2, #128	; 0x80
+ 390:	e121f000 	msr	CPSR_c, r0
+ 394:	e3e03001 	mvn	r3, #1
+ 398:	e2433c01 	sub	r3, r3, #256	; 0x100
+ 39c:	e5910004 	ldr	r0, [r1, #4]
+ 3a0:	e5900000 	ldr	r0, [r0]
+ 3a4:	e0000003 	and	r0, r0, r3
+ 3a8:	e5913004 	ldr	r3, [r1, #4]
+ 3ac:	e5830000 	str	r0, [r3]
+ 3b0:	e121f002 	msr	CPSR_c, r2
+ 3b4:	e5910008 	ldr	r0, [r1, #8]
+ 3b8:	ebfffffe 	bl	0 <free_irq>
+			3b8: R_ARM_CALL	free_irq
+ 3bc:	e59f000c 	ldr	r0, [pc, #12]	; 3d0 <demo_remove+0x50>
+ 3c0:	e3a01000 	mov	r1, #0
+ 3c4:	e5801000 	str	r1, [r0]
+ 3c8:	e3a00000 	mov	r0, #0
+ 3cc:	e8bd8800 	pop	{fp, pc}
+ 3d0:	00000000 	.word	0x00000000
+			3d0: R_ARM_ABS32	.bss
+
+000003d4 <demo_irq>:
+ 3d4:	e5910004 	ldr	r0, [r1, #4]
+ 3d8:	e5902004 	ldr	r2, [r0, #4]
+ 3dc:	e3a00000 	mov	r0, #0
+ 3e0:	e3120c01 	tst	r2, #256	; 0x100
+ 3e4:	012fff1e 	bxeq	lr
+ 3e8:	e92d4800 	push	{fp, lr}
+ 3ec:	e1a00822 	lsr	r0, r2, #16
+ 3f0:	e5913010 	ldr	r3, [r1, #16]
+ 3f4:	e591e014 	ldr	lr, [r1, #20]
+ 3f8:	e202c0ff 	and	ip, r2, #255	; 0xff
+ 3fc:	e5c1001e 	strb	r0, [r1, #30]
+ 400:	e5910018 	ldr	r0, [r1, #24]
+ 404:	e093300c 	adds	r3, r3, ip
+ 408:	e280c001 	add	ip, r0, #1
+ 40c:	e2ae0000 	adc	r0, lr, #0
+ 410:	e3120902 	tst	r2, #32768	; 0x8000
+ 414:	e5813010 	str	r3, [r1, #16]
+ 418:	e5810014 	str	r0, [r1, #20]
+ 41c:	11d101bc 	ldrhne	r0, [r1, #28]
+ 420:	e581c018 	str	ip, [r1, #24]
+ 424:	12800001 	addne	r0, r0, #1
+ 428:	11c101bc 	strhne	r0, [r1, #28]
+ 42c:	e5910004 	ldr	r0, [r1, #4]
+ 430:	e5802004 	str	r2, [r0, #4]
+ 434:	e3a00001 	mov	r0, #1
+ 438:	e8bd4800 	pop	{fp, lr}
+ 43c:	e12fff1e 	bx	lr
+
+Disassembly of section .init.text:
+
+00000000 <init_module>:
+   0:	e92d4800 	push	{fp, lr}
+   4:	e59f0010 	ldr	r0, [pc, #16]	; 1c <init_module+0x1c>
+   8:	ebfffffe 	bl	0 <printk>
+			8: R_ARM_CALL	printk
+   c:	e59f000c 	ldr	r0, [pc, #12]	; 20 <init_module+0x20>
+  10:	e59f100c 	ldr	r1, [pc, #12]	; 24 <init_module+0x24>
+  14:	e8bd4800 	pop	{fp, lr}
+  18:	eafffffe 	b	0 <__platform_driver_register>
+			18: R_ARM_JUMP24	__platform_driver_register
+  1c:	00000012 	.word	0x00000012
+			1c: R_ARM_ABS32	.rodata.str1.1
+	...
+			20: R_ARM_ABS32	.data
+			24: R_ARM_ABS32	__this_module
+
+Disassembly of section .exit.text:
+
+00000000 <cleanup_module>:
+   0:	e59f0000 	ldr	r0, [pc]	; 8 <cleanup_module+0x8>
+   4:	eafffffe 	b	0 <platform_driver_unregister>
+			4: R_ARM_JUMP24	platform_driver_unregister
+   8:	00000000 	.word	0x00000000
+			8: R_ARM_ABS32	.data

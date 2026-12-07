@@ -1,0 +1,233 @@
+ELF Header:
+  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
+  Class:                             ELF32
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              REL (Relocatable file)
+  Machine:                           ARM
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          0 (bytes into file)
+  Start of section headers:          5128 (bytes into file)
+  Flags:                             0x5000200, Version5 EABI, soft-float ABI
+  Size of this header:               52 (bytes)
+  Size of program headers:           0 (bytes)
+  Number of program headers:         0
+  Size of section headers:           40 (bytes)
+  Number of section headers:         34
+  Section header string table index: 32
+
+Section Headers:
+  [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
+  [ 0]                   NULL            00000000 000000 000000 00      0   0  0
+  [ 1] .text             PROGBITS        00000000 000034 000440 00  AX  0   0  4
+  [ 2] .ARM.exidx        ARM_EXIDX       00000000 000474 000040 00  AL  1   0  4
+  [ 3] .rel.text         REL             00000000 0007e4 0000e0 08   I 31   1  4
+  [ 4] .rel.ARM.exidx    REL             00000000 0008c4 000040 08   I 31   2  4
+  [ 5] .init.text        PROGBITS        00000000 0004b4 000028 00  AX  0   0  4
+  [ 6] .ARM.exidx.init.text ARM_EXIDX       00000000 0004dc 000008 00  AL  5   0  4
+  [ 7] .rel.init.text    REL             00000000 000904 000028 08   I 31   5  4
+  [ 8] .rel.ARM.exidx.init.text REL             00000000 00092c 000008 08   I 31   6  4
+  [ 9] .exit.text        PROGBITS        00000000 0004e4 00000c 00  AX  0   0  4
+  [10] .ARM.exidx.exit.text ARM_EXIDX       00000000 0004f0 000008 00  AL  9   0  4
+  [11] .rel.exit.text    REL             00000000 000934 000010 08   I 31   9  4
+  [12] .rel.ARM.exidx.exit.text REL             00000000 000944 000008 08   I 31  10  4
+  [13] __ksymtab_strings PROGBITS        00000000 0004f8 000023 00   A  0   0  1
+  [14] ___ksymtab_gpl+demo_rate_to_divider PROGBITS        00000000 00051c 000008 00   A  0   0  4
+  [15] .rel___ksymtab_gpl+demo_rate_to_divider REL             00000000 00094c 000010 08   I 31  14  4
+  [16] .rodata           PROGBITS        00000000 000524 000198 00   A  0   0  4
+  [17] .rel.rodata       REL             00000000 00095c 000020 08   I 31  16  4
+  [18] ___ksymtab+demo_get_fops PROGBITS        00000000 0006bc 000008 00   A  0   0  4
+  [19] .rel___ksymtab+demo_get_fops REL             00000000 00097c 000010 08   I 31  18  4
+  [20] .modinfo          PROGBITS        00000000 0006c4 000096 00   A  0   0  1
+  [21] .bss              NOBITS          00000000 00075a 000004 00  WA  0   0  4
+  [22] .rodata.str1.1    PROGBITS        00000000 00075a 000023 01 AMS  0   0  1
+  [23] .data             PROGBITS        00000000 000780 000018 00  WA  0   0  4
+  [24] .rel.data         REL             00000000 00098c 000020 08   I 31  23  4
+  [25] .comment          PROGBITS        00000000 0009ac 000016 01  MS  0   0  1
+  [26] .ARM.attributes   ARM_ATTRIBUTES  00000000 0009c2 00003e 00      0   0  1
+  [27] .llvm_addrsig     LOOS+0xfff4c03  00000000 000a00 000018 00   E  0   0  1
+  [28] .gnu.linkonce.this_module PROGBITS        00000000 000798 00004c 00  WA  0   0  4
+  [29] .rel.gnu.linkonce.this_module REL             00000000 000a18 000010 08   I 31  28  4
+  [30] .note.GNU-stack   PROGBITS        00000000 000a28 000000 00      0   0  1
+  [31] .symtab           SYMTAB          00000000 000a28 0004c0 10     33  57  4
+  [32] .shstrtab         STRTAB          00000000 000ee8 000219 00      0   0  1
+  [33] .strtab           STRTAB          00000000 001101 000305 00      0   0  1
+Key to Flags:
+  W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
+  L (link order), O (extra OS processing required), G (group), T (TLS),
+  C (compressed), x (unknown), o (OS specific), E (exclude),
+  y (purecode), p (processor specific)
+
+Relocation section '.rel.text' at offset 0x7e4 contains 28 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000024  00003a1c R_ARM_CALL             00000000   __aeabi_uldivmod
+00000034  00002c02 R_ARM_ABS32            00000000   .rodata
+00000068  0000421c R_ARM_CALL             00000000   __copy_from_user
+00000084  00002402 R_ARM_ABS32            00000000   .text
+00000088  00002402 R_ARM_ABS32            00000000   .text
+0000008c  00002402 R_ARM_ABS32            00000000   .text
+00000090  00002402 R_ARM_ABS32            00000000   .text
+00000094  00002402 R_ARM_ABS32            00000000   .text
+00000098  00002402 R_ARM_ABS32            00000000   .text
+0000009c  00002402 R_ARM_ABS32            00000000   .text
+000000a0  00002402 R_ARM_ABS32            00000000   .text
+0000010c  00003a1c R_ARM_CALL             00000000   __aeabi_uldivmod
+000001cc  0000431c R_ARM_CALL             00000000   __copy_to_user
+000001e8  00002f02 R_ARM_ABS32            00000000   .bss
+00000204  00002f02 R_ARM_ABS32            00000000   .bss
+00000230  0000441c R_ARM_CALL             00000000   devm_kmalloc
+00000250  0000451c R_ARM_CALL             00000000   platform_get_resource
+0000025c  0000461c R_ARM_CALL             00000000   devm_ioremap_resource
+00000290  0000471c R_ARM_CALL             00000000   platform_get_irq
+000002b0  0000481c R_ARM_CALL             00000000   request_threaded_irq
+000002cc  00003d1c R_ARM_CALL             00000000   printk
+0000036c  00003702 R_ARM_ABS32            00000000   .rodata.str1.1
+00000370  00002402 R_ARM_ABS32            00000000   .text
+00000374  00003702 R_ARM_ABS32            00000000   .rodata.str1.1
+00000378  00004902 R_ARM_ABS32            00000000   arm_delay_ops
+0000037c  00002f02 R_ARM_ABS32            00000000   .bss
+000003b8  00004a1c R_ARM_CALL             00000000   free_irq
+000003d0  00002f02 R_ARM_ABS32            00000000   .bss
+
+Relocation section '.rel.ARM.exidx' at offset 0x8c4 contains 8 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  0000242a R_ARM_PREL31           00000000   .text
+00000008  0000242a R_ARM_PREL31           00000000   .text
+00000010  0000242a R_ARM_PREL31           00000000   .text
+00000018  0000242a R_ARM_PREL31           00000000   .text
+00000020  0000242a R_ARM_PREL31           00000000   .text
+00000028  0000242a R_ARM_PREL31           00000000   .text
+00000030  0000242a R_ARM_PREL31           00000000   .text
+00000038  0000242a R_ARM_PREL31           00000000   .text
+
+Relocation section '.rel.init.text' at offset 0x904 contains 5 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000008  00003d1c R_ARM_CALL             00000000   printk
+00000018  00003e1d R_ARM_JUMP24           00000000   __platform_driver_register
+0000001c  00003702 R_ARM_ABS32            00000000   .rodata.str1.1
+00000020  00003002 R_ARM_ABS32            00000000   .data
+00000024  00003f02 R_ARM_ABS32            00000000   __this_module
+
+Relocation section '.rel.ARM.exidx.init.text' at offset 0x92c contains 1 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  0000262a R_ARM_PREL31           00000000   .init.text
+
+Relocation section '.rel.exit.text' at offset 0x934 contains 2 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000004  0000411d R_ARM_JUMP24           00000000   platform_driver_unregister
+00000008  00003002 R_ARM_ABS32            00000000   .data
+
+Relocation section '.rel.ARM.exidx.exit.text' at offset 0x944 contains 1 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  0000282a R_ARM_PREL31           00000000   .exit.text
+
+Relocation section '.rel___ksymtab_gpl+demo_rate_to_divider' at offset 0x94c contains 2 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  00003902 R_ARM_ABS32            00000000   demo_rate_to_divider
+00000004  00002a02 R_ARM_ABS32            00000000   __ksymtab_strings
+
+Relocation section '.rel.rodata' at offset 0x95c contains 4 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  00003f02 R_ARM_ABS32            00000000   __this_module
+00000004  00002402 R_ARM_ABS32            00000000   .text
+00000008  00002402 R_ARM_ABS32            00000000   .text
+0000000c  00002402 R_ARM_ABS32            00000000   .text
+
+Relocation section '.rel___ksymtab+demo_get_fops' at offset 0x97c contains 2 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  00003b02 R_ARM_ABS32            0000002c   demo_get_fops
+00000004  00002a02 R_ARM_ABS32            00000000   __ksymtab_strings
+
+Relocation section '.rel.data' at offset 0x98c contains 4 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  00002402 R_ARM_ABS32            00000000   .text
+00000004  00002402 R_ARM_ABS32            00000000   .text
+0000000c  00003702 R_ARM_ABS32            00000000   .rodata.str1.1
+00000014  00004b02 R_ARM_ABS32            00000010   __mod_of__demo_of_match_device_table
+
+Relocation section '.rel.gnu.linkonce.this_module' at offset 0xa18 contains 2 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000044  00003c02 R_ARM_ABS32            00000000   init_module
+00000048  00004002 R_ARM_ABS32            00000000   cleanup_module
+
+Symbol table '.symtab' contains 76 entries:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+     0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND 
+     1: 00000000     0 FILE    LOCAL  DEFAULT  ABS demo_platform.c
+     2: 00000000     0 NOTYPE  LOCAL  DEFAULT    1 $a
+     3: 00000034     0 NOTYPE  LOCAL  DEFAULT    1 $d
+     4: 00000000    16 OBJECT  LOCAL  DEFAULT   16 demo_fops
+     5: 00000000     0 NOTYPE  LOCAL  DEFAULT    5 $a
+     6: 0000001c     0 NOTYPE  LOCAL  DEFAULT    5 $d
+     7: 00000000    24 OBJECT  LOCAL  DEFAULT   23 demo_driver
+     8: 00000000     0 NOTYPE  LOCAL  DEFAULT    9 $a
+     9: 00000008     0 NOTYPE  LOCAL  DEFAULT    9 $d
+    10: 00000038   436 FUNC    LOCAL  DEFAULT    1 demo_ioctl
+    11: 00000038     0 NOTYPE  LOCAL  DEFAULT    1 $a
+    12: 00000084     0 NOTYPE  LOCAL  DEFAULT    1 $d
+    13: 000000a4     0 NOTYPE  LOCAL  DEFAULT    1 $a
+    14: 000001e8     0 NOTYPE  LOCAL  DEFAULT    1 $d
+    15: 00000000     4 OBJECT  LOCAL  DEFAULT   21 demo_global
+    16: 000001ec    28 FUNC    LOCAL  DEFAULT    1 demo_open
+    17: 000001ec     0 NOTYPE  LOCAL  DEFAULT    1 $a
+    18: 00000204     0 NOTYPE  LOCAL  DEFAULT    1 $d
+    19: 00000208     8 FUNC    LOCAL  DEFAULT    1 demo_release
+    20: 00000208     0 NOTYPE  LOCAL  DEFAULT    1 $a
+    21: 00000210   368 FUNC    LOCAL  DEFAULT    1 demo_probe
+    22: 00000368     0 NOTYPE  LOCAL  DEFAULT    1 $d
+    23: 000003d4   108 FUNC    LOCAL  DEFAULT    1 demo_irq
+    24: 00000380    84 FUNC    LOCAL  DEFAULT    1 demo_remove
+    25: 00000380     0 NOTYPE  LOCAL  DEFAULT    1 $a
+    26: 000003d0     0 NOTYPE  LOCAL  DEFAULT    1 $d
+    27: 000003d4     0 NOTYPE  LOCAL  DEFAULT    1 $a
+    28: 00000000    21 OBJECT  LOCAL  DEFAULT   13 __kstrtab_demo_rate_to_divider
+    29: 00000000     8 OBJECT  LOCAL  DEFAULT   14 __ksymtab_demo_rate_to_divider
+    30: 00000015    14 OBJECT  LOCAL  DEFAULT   13 __kstrtab_demo_get_fops
+    31: 00000000     8 OBJECT  LOCAL  DEFAULT   18 __ksymtab_demo_get_fops
+    32: 00000000    12 OBJECT  LOCAL  DEFAULT   20 __mod_license__LINE__
+    33: 0000000c    22 OBJECT  LOCAL  DEFAULT   20 __mod_author__LINE__
+    34: 00000022    42 OBJECT  LOCAL  DEFAULT   20 __mod_description__LINE__
+    35: 0000004c    27 OBJECT  LOCAL  DEFAULT   20 __mod_alias__LINE__
+    36: 00000000     0 SECTION LOCAL  DEFAULT    1 
+    37: 00000000     0 SECTION LOCAL  DEFAULT    2 
+    38: 00000000     0 SECTION LOCAL  DEFAULT    5 
+    39: 00000000     0 SECTION LOCAL  DEFAULT    6 
+    40: 00000000     0 SECTION LOCAL  DEFAULT    9 
+    41: 00000000     0 SECTION LOCAL  DEFAULT   10 
+    42: 00000000     0 SECTION LOCAL  DEFAULT   13 
+    43: 00000000     0 SECTION LOCAL  DEFAULT   14 
+    44: 00000000     0 SECTION LOCAL  DEFAULT   16 
+    45: 00000000     0 SECTION LOCAL  DEFAULT   18 
+    46: 00000000     0 SECTION LOCAL  DEFAULT   20 
+    47: 00000000     0 SECTION LOCAL  DEFAULT   21 
+    48: 00000000     0 SECTION LOCAL  DEFAULT   23 
+    49: 00000000     0 SECTION LOCAL  DEFAULT   26 
+    50: 00000000     0 SECTION LOCAL  DEFAULT   27 
+    51: 00000000     0 FILE    LOCAL  DEFAULT  ABS demo_platform.mod.c
+    52: 00000067    38 OBJECT  LOCAL  DEFAULT   20 __mod_vermagic__LINE__
+    53: 0000008d     9 OBJECT  LOCAL  DEFAULT   20 __mod_depends__LINE__
+    54: 00000000     0 SECTION LOCAL  DEFAULT   28 
+    55: 00000000     0 SECTION LOCAL  DEFAULT   22 
+    56: 00000000     0 SECTION LOCAL  DEFAULT   25 
+    57: 00000000    44 FUNC    GLOBAL DEFAULT    1 demo_rate_to_divider
+    58: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND __aeabi_uldivmod
+    59: 0000002c    12 FUNC    GLOBAL DEFAULT    1 demo_get_fops
+    60: 00000000    40 FUNC    GLOBAL DEFAULT    5 init_module
+    61: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND printk
+    62: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND __platform_driver_register
+    63: 00000000    76 OBJECT  GLOBAL DEFAULT   28 __this_module
+    64: 00000000    12 FUNC    GLOBAL DEFAULT    9 cleanup_module
+    65: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND platform_driver_unregister
+    66: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND __copy_from_user
+    67: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND __copy_to_user
+    68: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND devm_kmalloc
+    69: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND platform_get_resource
+    70: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND devm_ioremap_resource
+    71: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND platform_get_irq
+    72: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND request_threaded_irq
+    73: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND arm_delay_ops
+    74: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND free_irq
+    75: 00000010   392 OBJECT  GLOBAL DEFAULT   16 __mod_of__demo_of_match_device_table
