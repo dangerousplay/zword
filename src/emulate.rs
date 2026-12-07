@@ -11,6 +11,8 @@
 //! Everything this module reports about values is inferred: it is the
 //! result of running zword's model of the code, not the code.
 
+#[cfg(test)]
+mod arm32_golden;
 mod eval;
 mod memory;
 mod stubs;

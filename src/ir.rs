@@ -3620,6 +3620,17 @@ pub fn lift_record(record: &InstructionRecord) -> InstructionIr {
     lift_record_for_schema(record, IR_SCHEMA_VERSION)
 }
 
+/// One A32 or T32 instruction lifted on its own (the emulator's golden
+/// vector tests).
+#[cfg(test)]
+pub(crate) fn lift_arm32_record(
+    record: &InstructionRecord,
+    mode: crate::arm32::ArmMode,
+    schema_version: u32,
+) -> InstructionIr {
+    arm32_ir::lift_record(record, mode, schema_version)
+}
+
 /// One 32-bit x86 instruction lifted on its own (`crate::x86_32_abi`).
 pub(crate) fn lift_i386_record(record: &InstructionRecord, schema_version: u32) -> InstructionIr {
     x86_32_ir::lift_record(record, schema_version)

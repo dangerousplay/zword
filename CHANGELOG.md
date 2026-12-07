@@ -22,6 +22,7 @@ The private `e2ba425` distribution candidate qualified the Linux x64 and Windows
 - `decompile` `instruction_evidence` rows that match the file carry `target`, `target_kind`, `target_name` and `target_name_source` as `instructions_at` rows do.
 
 ### Added
+- A32 golden vectors (`tests/fixtures/arm32_semantics/`): 10,368 one-instruction cases over 216 encoding forms, run on an ARM926EJ-S under QEMU from random register, flag and memory states. Every exact A32 lift is evaluated from the same state and must match registers, NZCV and memory; the test prints agreement per form. The emulator now evaluates the A32 NZCV flag rules, guarded flag updates, multiple-word stores and A32 branches and returns that the lifter already emits.
 - `zword --version` and `zword-mcp --version` print the source commit and target, for example `zword 0.1.0 (commit 7c58ffa971af, x86_64-pc-windows-gnu)`.
 - A `dist` build profile (fat LTO, one codegen unit, stripped) for release archives.
 - Continuous integration checks dependency advisories, formatting, Clippy, the minimum Rust version, and tests on Linux, Windows and macOS. The release workflow stages archives for six targets with `SHA256SUMS` and verification receipts.

@@ -10,8 +10,8 @@ use std::collections::HashMap;
 
 use crate::ir::{
     Aarch64Condition, Aarch64FloatFixedOp, Aarch64FloatOp, Aarch64PacOp, Aarch64RoundingMode,
-    Aarch64SystemOp, BinaryOp, ControlTarget, Effect, EffectiveAddress, FlagRule, Location,
-    PackedBinaryOp, RegisterName, RegisterSlice, SelectCondition, Value, X86BitCountOp,
+    Aarch64SystemOp, Arm32Condition, BinaryOp, ControlTarget, Effect, EffectiveAddress, FlagRule,
+    Location, PackedBinaryOp, RegisterName, RegisterSlice, SelectCondition, Value, X86BitCountOp,
     X86BitUpdate, X86Flag, X86FloatOp, X86Repeat, X86StringOp, X86SystemOp, register_root_bits,
 };
 
@@ -668,7 +668,10 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
     fn condition(&self, condition: &SelectCondition) -> Result<bool, Stop> {
         match condition {
             SelectCondition::X86 { code } => x86_condition(&self.machine.flags, code),
-            SelectCondition::Aarch64 { code } => aarch64_condition(&self.machine.nzcv, *code),
+            SelectCondition::Aarch64 { code } | SelectCondition::Arm32 { code } => {
+                // A32 and A64 share the ConditionPassed encoding.
+                aarch64_condition(&self.machine.nzcv, *code)
+            }
             other => Err(Stop::Unmodeled(format!("condition {other:?}"))),
         }
     }
@@ -1309,6 +1312,48 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                 destination,
                 ..
             } => self.aarch64_float(*op, *bits, operands, destination.as_ref())?,
+            Effect::Arm32GuardedFlags {
+                condition,
+                op,
+                rule,
+                left,
+                right,
+                bits,
+            } => {
+                if aarch64_condition(&self.machine.nzcv, *condition)? {
+                    let left = self.value(left)?;
+                    let right = self.value(right)?;
+                    let nzcv = self.aarch64_flags(*rule, *op, left, right, *bits)?;
+                    self.pending.push(Pending::Nzcv(nzcv));
+                }
+            }
+            Effect::StoreWords32 { address, values } => {
+                // Every value is read before the first store (pre-instruction
+                // state); the stores commit after the instruction.
+                let address = self.address(address)?;
+                let mut words = Vec::with_capacity(values.len());
+                for value in values {
+                    words.push(self.value(value)?);
+                }
+                for (index, word) in words.into_iter().enumerate() {
+                    let at = (address as u32).wrapping_add(4 * index as u32);
+                    self.store(u64::from(at), 32, word)?;
+                }
+            }
+            Effect::Arm32Branch { target, condition } => {
+                let taken = match condition {
+                    Arm32Condition::Nzcv { code } => aarch64_condition(&self.machine.nzcv, *code)?,
+                    Arm32Condition::Zero { value, negate } => (self.value(value)? == 0) != *negate,
+                };
+                if taken {
+                    self.control = Control::Jump(*target);
+                }
+            }
+            Effect::Arm32Return { target } => {
+                let target = self.value(target)? as u32;
+                // Bit 0 selects Thumb, which resumes at the halfword address.
+                self.control = Control::Return(u64::from(target & !1));
+            }
             Effect::Aarch64FloatFixed {
                 op,
                 source,
@@ -1828,6 +1873,23 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                     z: Some(result == 0),
                     c: Some(false),
                     v: Some(false),
+                }
+            }
+            FlagRule::Arm32Add => arithmetic(left, right, false),
+            FlagRule::Arm32Subtract => arithmetic(left, not(right), true),
+            // A32 logical operations set N and Z from the result, keep V,
+            // and take C from the shifter: unchanged, cleared or set.
+            FlagRule::Arm32LogicKeepCv | FlagRule::Arm32LogicClearC | FlagRule::Arm32LogicSetC => {
+                let result = binary(op, left, right, bits);
+                Nzcv {
+                    n: Some(msb(result, bits)),
+                    z: Some(result == 0),
+                    c: match rule {
+                        FlagRule::Arm32LogicClearC => Some(false),
+                        FlagRule::Arm32LogicSetC => Some(true),
+                        _ => self.machine.nzcv.c,
+                    },
+                    v: self.machine.nzcv.v,
                 }
             }
             other => return Err(Stop::Unmodeled(format!("flag rule {other:?}"))),
