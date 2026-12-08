@@ -2435,6 +2435,69 @@ mod tests {
     }
 
     #[test]
+    fn apcs_frame_pointer_slots_resolve_to_the_entry_stack_pointer() {
+        let ir = crate::ir::lift_function_for_schema(
+            &FunctionGraph {
+                schema_version: 1,
+                exception_cleanup: None,
+                stage: "test".to_owned(),
+                format: "elf".to_owned(),
+                architecture: "arm".to_owned(),
+                arm_mode: Some(crate::arm32::ArmMode::Arm),
+                entry: 0x1000,
+                limits: Limits {
+                    max_instructions: 100,
+                    max_blocks: 10,
+                },
+                status: AnalysisStatus::Complete,
+                boundary_confidence: BoundaryConfidence::Unknown,
+                instruction_count: 7,
+                blocks: vec![block(
+                    0x1000,
+                    &[
+                        &0xe1a0_c00du32.to_le_bytes(), // mov ip, sp
+                        &0xe92d_d800u32.to_le_bytes(), // push {fp, ip, lr, pc}
+                        &0xe24c_b004u32.to_le_bytes(), // sub fp, ip, #4
+                        &0xe24d_d008u32.to_le_bytes(), // sub sp, sp, #8
+                        &0xe50b_0014u32.to_le_bytes(), // str r0, [fp, #-20]
+                        &0xe59d_1000u32.to_le_bytes(), // ldr r1, [sp]
+                        &0xe91b_a800u32.to_le_bytes(), // ldmdb fp, {fp, sp, pc}
+                    ],
+                    vec![],
+                )],
+                call_targets: Vec::new(),
+                warnings: Vec::new(),
+            },
+            crate::ir::ARMV5_IR_SCHEMA_VERSION,
+        );
+        let result = render(&ir, &build_ssa(&ir));
+        let accesses: Vec<_> = result
+            .lines
+            .iter()
+            .flat_map(|line| &line.stack_accesses)
+            .map(|access| {
+                assert_eq!(access.entry_register, StackRegister::ArmR13);
+                (access.kind, access.displacement, access.width_bits)
+            })
+            .collect();
+        // fp = entry sp - 4, so [fp, #-20] is the slot [sp] reads after
+        // the 16-byte push and the 8-byte local area: entry sp - 24. The
+        // epilogue reads fp, sp and pc from fp - 12, fp - 8 and fp - 4.
+        for expected in [
+            (StackAccessKind::Write, -24, 32),
+            (StackAccessKind::Read, -24, 32),
+            (StackAccessKind::Read, -16, 32),
+            (StackAccessKind::Read, -12, 32),
+            (StackAccessKind::Read, -8, 32),
+        ] {
+            assert!(
+                accesses.contains(&expected),
+                "{expected:?} not in {accesses:?}"
+            );
+        }
+    }
+
+    #[test]
     fn aarch64_pair_transfers_share_pre_instruction_memory_and_stack_state() {
         let result = decompile_arch(
             "aarch64",
@@ -3442,7 +3505,7 @@ mod tests {
         assert_eq!(pipeline::Context::legacy_for_ir(32).profile.id, 35);
         assert_eq!(
             profile::base_profile_id(pipeline::Context::current().profile.id),
-            profile::PE_RESOURCE_CALLS_PROFILE
+            profile::ARMV5_PROFILE
         );
         let previous = profile::profile(profile::MACHO_VECTOR_COMPARE_ADD_PROFILE).unwrap();
         assert_eq!(previous.id, 59);

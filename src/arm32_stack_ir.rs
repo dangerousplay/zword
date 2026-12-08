@@ -1,4 +1,5 @@
-//! Successful stack transfers and Armv7 interworking returns for verified encodings.
+//! Successful stack transfers and Armv7 interworking returns for verified encodings,
+//! and (from IR schema 61) the APCS frame transfers of GCC's `-mapcs-frame` code.
 
 use iced_x86::FlowControl;
 
@@ -52,6 +53,78 @@ pub(super) fn lift(
         }
         _ => return None,
     };
+    Some((LiftStatus::Exact, effects))
+}
+
+/// The A32 frame transfers of the APCS (`-mapcs-frame`, the Linux ARM
+/// kernel's `CONFIG_FRAME_POINTER` code), which the schema before 61 leaves
+/// unsupported:
+///
+/// - `push {..., fp, ip, lr, pc}` (`stmdb sp!`): the stored PC is the
+///   instruction's address plus 8. Armv5 leaves the offset (8 or 12)
+///   implementation defined; ARM926 under QEMU stores plus 8, and the frame
+///   only keeps the word for backtraces.
+/// - `ldm Rn, {...}` and `ldmdb Rn, {...}` without writeback, SP and PC
+///   allowed in the list: `ldm sp, {..., fp, sp, pc}` and
+///   `ldmdb fp, {..., fp, sp, pc}` restore the frame and return; with LR in
+///   place of PC they restore it before a tail call.
+///
+/// Every register is loaded from the base's original value, so a base in
+/// the list is defined. Any other condition than AL is left to the other
+/// lifts.
+pub(super) fn lift_apcs(
+    bytes: &[u8],
+    address: u64,
+    decoded: &Decoded,
+) -> Option<(LiftStatus, Vec<Effect>)> {
+    let &[b0, b1, b2, b3] = bytes else {
+        return None;
+    };
+    let word = u32::from_le_bytes([b0, b1, b2, b3]);
+    let list = word as u16;
+    let flow = decoded.flow();
+    if word & 0xffff_0000 == 0xe92d_0000 && list & (1 << PC) != 0 && list & (1 << SP) == 0 {
+        if flow != Some(FlowControl::Next) {
+            return None;
+        }
+        // The PC value an A32 instruction reads: its address plus 8.
+        let pc = (address as u32).wrapping_add(8);
+        return Some((LiftStatus::Exact, push_values(list, pc)));
+    }
+    // LDM without writeback: cond AL, P and U select IA (01) or DB (10).
+    let base = (word >> 16) & 0xf;
+    let before = match word & 0xfff0_0000 {
+        0xe890_0000 => false,
+        0xe910_0000 => true,
+        _ => return None,
+    };
+    let returns = list & (1 << PC) != 0;
+    if base == PC || list == 0 {
+        return None;
+    }
+    match (returns, flow) {
+        (true, Some(FlowControl::Return | FlowControl::IndirectBranch))
+        | (false, Some(FlowControl::Next)) => {}
+        _ => return None,
+    }
+    let count = list.count_ones() as i64;
+    let mut offset = if before { -4 * count } else { 0 };
+    let mut effects = Vec::with_capacity(count as usize);
+    for reg in (0..PC).filter(|reg| list & (1 << reg) != 0) {
+        effects.push(Effect::Write {
+            destination: Location::Register {
+                slice: register(reg),
+            },
+            value: read_location(memory(base, offset)),
+            zero_extend_upper: false,
+        });
+        offset += 4;
+    }
+    if returns {
+        effects.push(Effect::Arm32Return {
+            target: read_location(memory(base, offset)),
+        });
+    }
     Some((LiftStatus::Exact, effects))
 }
 
@@ -111,6 +184,11 @@ fn multiple(list: u16, forbidden: u16, minimum: u32, op: fn(u16) -> StackOp) -> 
 }
 
 fn push(list: u16) -> Vec<Effect> {
+    push_values(list, 0)
+}
+
+/// `stmdb sp!, {list}`; a PC in the list stores `pc`.
+fn push_values(list: u16, pc: u32) -> Vec<Effect> {
     let bytes = list.count_ones() * 4;
     let Location::Memory { address, .. } = memory(SP, -i64::from(bytes)) else {
         unreachable!("memory helper produces a memory location");
@@ -118,9 +196,9 @@ fn push(list: u16) -> Vec<Effect> {
     vec![
         Effect::StoreWords32 {
             address,
-            values: (0..PC)
+            values: (0..=PC)
                 .filter(|reg| list & (1 << reg) != 0)
-                .map(read)
+                .map(|reg| if reg == PC { constant(pc) } else { read(reg) })
                 .collect(),
         },
         stack_writeback(BinaryOp::Subtract, bytes),
@@ -285,6 +363,97 @@ mod tests {
             );
         }
         assert!(lift_bytes(ArmMode::Thumb, &[0x5d, 0xf8, 0x04, 0xfb]).is_none());
+    }
+
+    fn lift_apcs_word(word: u32, address: u64) -> Option<(LiftStatus, Vec<Effect>)> {
+        let bytes = word.to_le_bytes();
+        let decoded = arm32::decode(ArmMode::Arm, &bytes, address);
+        lift_apcs(&bytes, address, &decoded)
+    }
+
+    fn load(reg: u32, base: u32, offset: i64) -> Effect {
+        Effect::Write {
+            destination: Location::Register {
+                slice: register(reg),
+            },
+            value: read_location(memory(base, offset)),
+            zero_extend_upper: false,
+        }
+    }
+
+    #[test]
+    fn apcs_push_stores_the_pc_as_its_address_plus_8() {
+        // push {fp, ip, lr, pc}
+        let (status, effects) = lift_apcs_word(0xe92d_d800, 0x1000).unwrap();
+        assert_eq!(status, LiftStatus::Exact);
+        let [Effect::StoreWords32 { address, values }, writeback] = effects.as_slice() else {
+            panic!("unexpected APCS push effects: {effects:?}");
+        };
+        assert_eq!(address.base, Some(register(SP)));
+        assert_eq!(address.displacement, -16);
+        assert_eq!(*values, [read(11), read(12), read(LR), constant(0x1008)]);
+        assert_eq!(*writeback, stack_writeback(BinaryOp::Subtract, 16));
+    }
+
+    #[test]
+    fn apcs_returns_load_every_register_from_the_original_base() {
+        // ldm sp, {fp, sp, pc}
+        assert_eq!(
+            lift_apcs_word(0xe89d_a800, 0x1000),
+            Some((
+                LiftStatus::Exact,
+                vec![
+                    load(11, SP, 0),
+                    load(SP, SP, 4),
+                    Effect::Arm32Return {
+                        target: read_location(memory(SP, 8))
+                    },
+                ]
+            ))
+        );
+        // ldmdb fp, {r4, fp, sp, pc}
+        assert_eq!(
+            lift_apcs_word(0xe91b_a810, 0x1000),
+            Some((
+                LiftStatus::Exact,
+                vec![
+                    load(4, 11, -16),
+                    load(11, 11, -12),
+                    load(SP, 11, -8),
+                    Effect::Arm32Return {
+                        target: read_location(memory(11, -4))
+                    },
+                ]
+            ))
+        );
+        // ldm sp, {r4, fp, sp, lr}: the epilogue before a tail call.
+        assert_eq!(
+            lift_apcs_word(0xe89d_6810, 0x1000),
+            Some((
+                LiftStatus::Exact,
+                vec![
+                    load(4, SP, 0),
+                    load(11, SP, 4),
+                    load(SP, SP, 8),
+                    load(LR, SP, 12),
+                ]
+            ))
+        );
+    }
+
+    #[test]
+    fn apcs_lifts_leave_other_transfers_to_the_other_lifts() {
+        for word in [
+            0x189d_a800, // ldmne sp, {fp, sp, pc}
+            0xe8bd_a800, // ldm sp!, {fp, sp, pc}: writeback
+            0xe89f_0003, // ldm pc, {r0, r1}
+            0xe89d_0000, // empty list
+            0xe92d_4800, // push {fp, lr}: no PC, the schema 23 lift
+            0xe92d_a800, // push {fp, sp, pc}
+            0xe88d_a800, // stm sp, {fp, sp, pc}
+        ] {
+            assert_eq!(lift_apcs_word(word, 0x1000), None, "{word:#010x}");
+        }
     }
 
     #[test]

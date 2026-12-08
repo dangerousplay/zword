@@ -14,9 +14,10 @@ use crate::decompile::DECOMPILATION_SCHEMA_VERSION;
 use crate::ir::{
     AARCH64_AES_IR_SCHEMA_VERSION, AARCH64_DIT_IR_SCHEMA_VERSION, AARCH64_PAC_LR_IR_SCHEMA_VERSION,
     AARCH64_PE_GAPS_IR_SCHEMA_VERSION, AARCH64_SYSTEM_IR_SCHEMA_VERSION,
-    AARCH64_VECTOR_COMPARE_ADD_IR_SCHEMA_VERSION, I386_ABI_IR_SCHEMA_VERSION, IR_SCHEMA_VERSION,
-    LEGACY_IR_SCHEMA_VERSION, MIPS_HI_LO_IR_SCHEMA_VERSION, MIPS_I_IR_SCHEMA_VERSION,
-    MIPS_O32_IR_SCHEMA_VERSION, NATIVE_COVERAGE_IR_SCHEMA_VERSION, PPU_CONDITION_IR_SCHEMA_VERSION,
+    AARCH64_VECTOR_COMPARE_ADD_IR_SCHEMA_VERSION, ARMV5_IR_SCHEMA_VERSION,
+    I386_ABI_IR_SCHEMA_VERSION, IR_SCHEMA_VERSION, LEGACY_IR_SCHEMA_VERSION,
+    MIPS_HI_LO_IR_SCHEMA_VERSION, MIPS_I_IR_SCHEMA_VERSION, MIPS_O32_IR_SCHEMA_VERSION,
+    NATIVE_COVERAGE_IR_SCHEMA_VERSION, PPU_CONDITION_IR_SCHEMA_VERSION,
     R5900_CONDITIONAL_MOVE_IR_SCHEMA_VERSION, R5900_FLOAT_MEMORY_IR_SCHEMA_VERSION,
     R5900_QUADWORD_MEMORY_IR_SCHEMA_VERSION, SPU_LOCAL_STORE_IR_SCHEMA_VERSION,
     X86_PACKED_CONVERT_IR_SCHEMA_VERSION, X86_VEX_EXTRACT_IR_SCHEMA_VERSION, decode_hex_into,
@@ -543,6 +544,13 @@ pub const X86_GUARD_DISPATCH_PROFILE: ProfileId = 81;
 /// selection otherwise. It does what rows 73 to 75 and 81 do and names the
 /// resource a call with constant arguments loads.
 pub const PE_RESOURCE_CALLS_PROFILE: ProfileId = 82;
+/// The dispatcher of `current()` from sweep profile v126, and the profile
+/// it selects for an ELF or raw-firmware A32 graph whose selection is the
+/// plain native row and that has an instruction IR schema 61 lifts
+/// differently (`crate::ir::graph_has_armv5`): row 82's selection
+/// otherwise. It lifts with IR schema 61 (Armv5TE forms such as the APCS
+/// frame transfers).
+pub const ARMV5_PROFILE: ProfileId = 83;
 /// Native ids are below 0x1000; a twin's id is its native row's id plus the
 /// offsets of what it adds. Call-site evidence (0x1000), readability
 /// (0x2000), and explicit call arguments (0x8000) apply to all native rows.
@@ -660,7 +668,7 @@ const TABLE_OFFSETS: ProfileId = CALL_SITE_PROFILE_OFFSET
     | QUALIFIED_ABI_HEADER_PROFILE_OFFSET;
 const TWIN_COMBINATIONS: usize = (TABLE_OFFSETS >> 12) as usize + 1;
 /// The highest native row with twins.
-const LAST_TWIN_ROW: ProfileId = PE_RESOURCE_CALLS_PROFILE;
+const LAST_TWIN_ROW: ProfileId = ARMV5_PROFILE;
 /// Native rows with twins: 36 to `LAST_TWIN_ROW`, without the unassigned
 /// ids.
 const TWIN_ROWS: usize = (LAST_TWIN_ROW - NATIVE_HIR_PROFILE + 1) as usize;
@@ -839,6 +847,8 @@ static PE_RESOURCE_CALLS: SemanticProfile = native_row(
 static AARCH64_PE_GAPS: SemanticProfile =
     native_row(AARCH64_PE_GAPS_PROFILE, AARCH64_PE_GAPS_IR_SCHEMA_VERSION);
 
+static ARMV5: SemanticProfile = native_row(ARMV5_PROFILE, ARMV5_IR_SCHEMA_VERSION);
+
 /// The native row of an id below 0x1000 with twins: 36 to `LAST_TWIN_ROW`.
 /// The slots of the unassigned ids hold row 75 and are never served.
 const fn twin_base(index: usize) -> SemanticProfile {
@@ -853,6 +863,9 @@ const fn twin_base(index: usize) -> SemanticProfile {
     }
     if index == (PE_RESOURCE_CALLS_PROFILE - NATIVE_HIR_PROFILE) as usize {
         return PE_RESOURCE_CALLS;
+    }
+    if index == (ARMV5_PROFILE - NATIVE_HIR_PROFILE) as usize {
+        return ARMV5;
     }
     if index < NATIVE.len() {
         NATIVE[index]
@@ -1334,6 +1347,7 @@ fn signed_add_dispatch_base(
             | I386_ABI_PROFILE
             | X86_GUARD_DISPATCH_PROFILE
             | PE_RESOURCE_CALLS_PROFILE
+            | ARMV5_PROFILE
     )
     .then(|| with_offsets(requested, 0, AARCH64_SIGNED_ADD_PROFILE_OFFSET))
 }
@@ -1412,10 +1426,32 @@ pub(crate) fn graph_has_pe_x64_call(graph: &crate::analysis::FunctionGraph) -> b
                     .any(has_call)))
 }
 
-/// `current()`'s dispatcher without call-site evidence or readability (IR
-/// schema 48, sweep profile v123).
+/// The dispatcher of sweep profile v123 without call-site evidence or
+/// readability (IR schema 48).
 pub(crate) fn pe_resource_calls() -> &'static SemanticProfile {
     &TWINS[0][(PE_RESOURCE_CALLS_PROFILE - NATIVE_HIR_PROFILE) as usize]
+}
+
+/// `current()`'s dispatcher without call-site evidence or readability (IR
+/// schema 61, sweep profile v126).
+pub(crate) fn armv5() -> &'static SemanticProfile {
+    &TWINS[0][(ARMV5_PROFILE - NATIVE_HIR_PROFILE) as usize]
+}
+
+/// Row 83 for an ELF or raw-firmware A32 graph that selected the plain
+/// native row and has an instruction IR schema 61 lifts differently from
+/// that row's schema; otherwise the profile itself, so every other function
+/// keeps the bytes of its earlier profile. Schema 61 lifts everything the
+/// native row's schema does.
+pub(crate) fn with_armv5(
+    base: &'static SemanticProfile,
+    graph: &crate::analysis::FunctionGraph,
+) -> &'static SemanticProfile {
+    if base == native() && crate::ir::graph_has_armv5(graph, base.ir_schema) {
+        armv5()
+    } else {
+        base
+    }
 }
 
 /// Row 82 for a PE32+ x86-64 graph that selected the plain native row, the
@@ -1730,7 +1766,7 @@ pub fn before_constant_literals() -> &'static SemanticProfile {
 pub(crate) fn before_objc_messages() -> &'static SemanticProfile {
     with_qualified_abi_header(with_terminal_noreturn_abi(with_objc_arc_contracts(
         with_precise_noreturn(with_aarch64_signed_add(with_explicit_call_arguments(
-            with_readable(with_call_site_evidence(pe_resource_calls())),
+            with_readable(with_call_site_evidence(armv5())),
         ))),
     )))
 }
@@ -1921,6 +1957,7 @@ pub(crate) const fn uses_darwin_stack_check_sources(id: ProfileId) -> bool {
                 | I386_ABI_PROFILE
                 | X86_GUARD_DISPATCH_PROFILE
                 | PE_RESOURCE_CALLS_PROFILE
+                | ARMV5_PROFILE
         )
 }
 
@@ -1948,6 +1985,7 @@ pub(crate) fn darwin_stack_check_variant(
             | I386_ABI_PROFILE
             | X86_GUARD_DISPATCH_PROFILE
             | PE_RESOURCE_CALLS_PROFILE
+            | ARMV5_PROFILE
             | X86_VEX_EXTRACT_PROFILE,
             MIPS_O32_PROFILE,
         ) => MACHO_DARWIN_STACK_CHECK_X12_PROFILE,
@@ -1964,6 +2002,7 @@ pub(crate) fn darwin_stack_check_variant(
             | I386_ABI_PROFILE
             | X86_GUARD_DISPATCH_PROFILE
             | PE_RESOURCE_CALLS_PROFILE
+            | ARMV5_PROFILE
             | X86_VEX_EXTRACT_PROFILE,
             MACHO_ARC_PROFILE,
         ) => MACHO_ARC_DARWIN_STACK_CHECK_X12_PROFILE,
@@ -2171,6 +2210,10 @@ pub(crate) fn for_graph_with_callees(
             return with_call_site_evidence(for_graph_with_callees(base, graph, callees));
         }
         return requested;
+    }
+    if requested == armv5() {
+        let base = for_graph_with_callees(pe_resource_calls(), graph, callees);
+        return with_armv5(base, graph);
     }
     if requested == pe_resource_calls() {
         let base = for_graph_with_callees(x86_guard_dispatch(), graph, callees);
@@ -2476,6 +2519,10 @@ pub(crate) fn for_graph(
         return requested;
     }
     match requested.id {
+        ARMV5_PROFILE => {
+            let base = for_graph(pe_resource_calls(), graph);
+            with_armv5(base, graph)
+        }
         PE_RESOURCE_CALLS_PROFILE => {
             let base = for_graph(x86_guard_dispatch(), graph);
             with_pe_resource_calls(base, graph)
@@ -2607,7 +2654,7 @@ mod tests {
 
     /// The id `current()` served when the id was a `u32`. Saved pins, sweep
     /// keys and cache names carry it; widening the id must not move it.
-    const CURRENT_U32_ID: ProfileId = 0xffff_b052;
+    const CURRENT_U32_ID: ProfileId = 0xffff_b053;
 
     #[test]
     fn every_u32_id_keeps_its_profile_and_its_persisted_digits() {
@@ -2712,8 +2759,8 @@ mod tests {
         assert_eq!(now, before_return_types());
         assert_eq!(current(), with_return_types(now));
         assert_eq!(now.id, before.id | NAMES_PROFILE_OFFSET);
-        assert_eq!(before.id, 0x7_ffff_b052);
-        assert_eq!(now.id, 0xf_ffff_b052);
+        assert_eq!(before.id, 0x7_ffff_b053);
+        assert_eq!(now.id, 0xf_ffff_b053);
         assert_eq!(now.passes, before.passes.union(PassSet::NAMES));
         assert!(now.has_names() && !before.has_names());
         assert!(now.has_cast_types() && now.has_array_types() && now.has_callee_types());
@@ -2732,14 +2779,14 @@ mod tests {
         );
         assert!(without_array_types(now).has_names());
         assert!(!without_array_types(now).has_array_types());
-        assert_eq!(with_array_types(before_array_types()).id, 0x3_ffff_b052);
+        assert_eq!(with_array_types(before_array_types()).id, 0x3_ffff_b053);
         // The names twin over array types alone keeps its id.
         let names_over_arrays = with_names(before_cast_types());
-        assert_eq!(names_over_arrays.id, 0xb_ffff_b052);
-        assert_eq!(profile(0xb_ffff_b052), Some(names_over_arrays));
+        assert_eq!(names_over_arrays.id, 0xb_ffff_b053);
+        assert_eq!(profile(0xb_ffff_b053), Some(names_over_arrays));
         assert!(names_over_arrays.has_names() && !names_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "68719456338");
+        assert_eq!(text, "68719456339");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
@@ -2749,8 +2796,8 @@ mod tests {
         let now = with_return_types(before);
         assert_eq!(now, current());
         assert_eq!(now.id, before.id | RETURN_TYPES_PROFILE_OFFSET);
-        assert_eq!(before.id, 0xf_ffff_b052);
-        assert_eq!(now.id, 0x1f_ffff_b052);
+        assert_eq!(before.id, 0xf_ffff_b053);
+        assert_eq!(now.id, 0x1f_ffff_b053);
         assert_eq!(now.passes, before.passes.union(PassSet::RETURN_TYPES));
         assert!(now.has_return_types() && !before.has_return_types());
         assert!(now.has_names() && now.has_cast_types() && now.has_array_types());
@@ -2765,11 +2812,11 @@ mod tests {
         assert!(!without_names(now).has_names());
         // The return-types twin over array types alone keeps its id.
         let returns_over_arrays = with_return_types(before_cast_types());
-        assert_eq!(returns_over_arrays.id, 0x13_ffff_b052);
-        assert_eq!(profile(0x13_ffff_b052), Some(returns_over_arrays));
+        assert_eq!(returns_over_arrays.id, 0x13_ffff_b053);
+        assert_eq!(profile(0x13_ffff_b053), Some(returns_over_arrays));
         assert!(!returns_over_arrays.has_names() && !returns_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "137438933074");
+        assert_eq!(text, "137438933075");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
@@ -2779,7 +2826,7 @@ mod tests {
         let now = with_array_types(before);
         assert_eq!(now, before_cast_types());
         assert_eq!(now.id, before.id | ARRAY_TYPES_PROFILE_OFFSET);
-        assert_eq!(now.id, 0x3_ffff_b052);
+        assert_eq!(now.id, 0x3_ffff_b053);
         assert_eq!(now.passes, before.passes.union(PassSet::ARRAY_TYPES));
         assert!(now.has_array_types() && !before.has_array_types());
         assert!(now.has_callee_types());
@@ -2803,14 +2850,14 @@ mod tests {
         assert_eq!(now, before_names());
         assert_eq!(current(), with_return_types(with_names(now)));
         assert_eq!(now.id, before.id | CAST_TYPES_PROFILE_OFFSET);
-        assert_eq!(now.id, 0x7_ffff_b052);
+        assert_eq!(now.id, 0x7_ffff_b053);
         assert_eq!(now.passes, before.passes.union(PassSet::CAST_TYPES));
         assert!(now.has_cast_types() && !before.has_cast_types());
         assert!(now.has_array_types() && now.has_callee_types());
         assert_eq!(profile(now.id), Some(now));
         assert_eq!(without_cast_types(now), before);
         // The ids below it keep their numbers and their passes.
-        assert_eq!(before.id, 0x3_ffff_b052);
+        assert_eq!(before.id, 0x3_ffff_b053);
         assert!(!before_array_types().has_cast_types());
         // It composes with the array-types layer below it.
         assert_eq!(
@@ -2882,7 +2929,7 @@ mod tests {
             base_profile_id(before_readable().id),
             X86_VEX_EXTRACT_PROFILE
         );
-        assert_eq!(base_profile_id(current().id), PE_RESOURCE_CALLS_PROFILE);
+        assert_eq!(base_profile_id(current().id), ARMV5_PROFILE);
         assert!(current().is_readable() && current().has_call_site_evidence());
         assert_eq!(profile(74), Some(x86_float_values()));
         let arc = arc_variant(native).unwrap();
@@ -2916,7 +2963,7 @@ mod tests {
         assert_eq!(macho_darwin_stack_check_x12_dispatch().ir_schema, 44);
         assert_eq!(aarch64_aes_dispatch().ir_schema, 45);
         assert_eq!(before_readable().ir_schema, 46);
-        assert_eq!(current().ir_schema, 48);
+        assert_eq!(current().ir_schema, 61);
         assert_eq!(go_recovery().ir_schema, native.ir_schema);
         assert_eq!(before_readable().ssa_schema, native.ssa_schema);
         assert_eq!(
@@ -2938,11 +2985,12 @@ mod tests {
             .chain(std::iter::once(i386_abi()))
             .chain(std::iter::once(x86_guard_dispatch()))
             .chain(std::iter::once(pe_resource_calls()))
+            .chain(std::iter::once(armv5()))
             .map(|p| p.id)
             .collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), LEGACY_COUNT + NATIVE.len() + 11);
+        assert_eq!(ids.len(), LEGACY_COUNT + NATIVE.len() + 12);
     }
 
     #[test]
@@ -2963,9 +3011,9 @@ mod tests {
             without_terminal_noreturn_abi(without_qualified_abi_header(before_objc_messages())),
         ));
         let prior = signed_add_dispatch_base(previous).unwrap();
-        assert_eq!(without_explicit_call_arguments(prior).id, 0x3052);
-        assert_eq!(prior.id, 0xb052);
-        assert_eq!(previous.id, 0x1b052);
+        assert_eq!(without_explicit_call_arguments(prior).id, 0x3053);
+        assert_eq!(prior.id, 0xb053);
+        assert_eq!(previous.id, 0x1b053);
         // The twins of row 70, the dispatcher before IR schema 48, keep
         // their published ids, and so do those of row 72, the dispatcher
         // before sweep profile v114, and of row 73, the dispatcher of v114.
@@ -2996,7 +3044,7 @@ mod tests {
             assert!(!row.carries_registers_through_loads());
         }
         // The published dispatcher before the lazy twins keeps its id.
-        assert_eq!(before_objc_messages().id, 0x1f_b052);
+        assert_eq!(before_objc_messages().id, 0x1f_b053);
         assert_eq!(
             current().id,
             RETURN_TYPES_PROFILE_OFFSET
@@ -3571,21 +3619,21 @@ mod tests {
             ))),
             current()
         );
-        assert_eq!(before_objc_messages().id, 0x1f_b052);
-        assert_eq!(before_readable_text().id, 0xff_b052);
-        assert_eq!(before_inferred_types().id, 0x1ff_b052);
-        assert_eq!(before_readable_structure().id, 0x3ff_b052);
-        assert_eq!(before_readable_declarations().id, 0x7ff_b052);
-        assert_eq!(before_named_types().id, 0xfff_b052);
-        assert_eq!(before_exact_casts().id, 0x1fff_b052);
-        assert_eq!(before_struct_types().id, 0x3fff_b052);
-        assert_eq!(before_propagated_types().id, 0x7fff_b052);
-        assert_eq!(before_callee_types().id, 0xffff_b052);
-        assert_eq!(before_array_types().id, 0x1_ffff_b052);
-        assert_eq!(before_cast_types().id, 0x3_ffff_b052);
-        assert_eq!(before_names().id, 0x7_ffff_b052);
-        assert_eq!(before_return_types().id, 0xf_ffff_b052);
-        assert_eq!(current().id, 0x1f_ffff_b052);
+        assert_eq!(before_objc_messages().id, 0x1f_b053);
+        assert_eq!(before_readable_text().id, 0xff_b053);
+        assert_eq!(before_inferred_types().id, 0x1ff_b053);
+        assert_eq!(before_readable_structure().id, 0x3ff_b053);
+        assert_eq!(before_readable_declarations().id, 0x7ff_b053);
+        assert_eq!(before_named_types().id, 0xfff_b053);
+        assert_eq!(before_exact_casts().id, 0x1fff_b053);
+        assert_eq!(before_struct_types().id, 0x3fff_b053);
+        assert_eq!(before_propagated_types().id, 0x7fff_b053);
+        assert_eq!(before_callee_types().id, 0xffff_b053);
+        assert_eq!(before_array_types().id, 0x1_ffff_b053);
+        assert_eq!(before_cast_types().id, 0x3_ffff_b053);
+        assert_eq!(before_names().id, 0x7_ffff_b053);
+        assert_eq!(before_return_types().id, 0xf_ffff_b053);
+        assert_eq!(current().id, 0x1f_ffff_b053);
         assert_eq!(
             without_readable_text(before_inferred_types()),
             before_readable_text()

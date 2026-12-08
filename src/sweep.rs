@@ -364,6 +364,12 @@ const AVR_SWEEP_PROFILE: &str = concat!(env!("CARGO_PKG_VERSION"), "+image-sweep
 /// were sealed `unsupported`. A separate profile keeps those plans and
 /// their sweep ids as they were.
 const XTENSA_SWEEP_PROFILE: &str = concat!(env!("CARGO_PKG_VERSION"), "+image-sweep-v109");
+/// From v126: new sweeps of little-endian 32-bit Arm ELF inputs (v70
+/// before), with v70's graphs and the readable twin of the dispatcher of
+/// semantic row 83 (IR schema 61, Armv5TE forms such as the APCS frame
+/// transfers). A function with no instruction schema 61 lifts differently
+/// keeps the pseudocode v70 gives it; v70 sweeps keep their keys.
+const ELF_ARM32_SWEEP_PROFILE: &str = concat!(env!("CARGO_PKG_VERSION"), "+image-sweep-v126");
 
 /// Profiles whose plan is a sealed manifest with a chunked inventory. Every
 /// profile after v45 belongs here.
@@ -385,6 +391,7 @@ fn is_sealed_profile(name: &str) -> bool {
             | READABLE_SWEEP_PROFILE
             | MACHO_READABLE_SWEEP_PROFILE
             | ELF_AARCH64_SYSTEM_SWEEP_PROFILE
+            | ELF_ARM32_SWEEP_PROFILE
             | PE_X64_VEX_EXTRACT_SWEEP_PROFILE
             | MACHO_EARLY_STACK_FAILURE_SWEEP_PROFILE
             | MACHO_SELECTOR_TAIL_SWEEP_PROFILE
@@ -657,6 +664,7 @@ impl Manifest {
                     | READABLE_SWEEP_PROFILE
                     | MACHO_READABLE_SWEEP_PROFILE
                     | ELF_AARCH64_SYSTEM_SWEEP_PROFILE
+                    | ELF_ARM32_SWEEP_PROFILE
                     | PE_X64_VEX_EXTRACT_SWEEP_PROFILE
                     | MACHO_SELECTOR_TAIL_SWEEP_PROFILE
                     | MACHO_ARC_SWEEP_PROFILE
@@ -1334,6 +1342,7 @@ fn profile(name: &str) -> ProfileKey {
         | PE_X64_RESOURCE_CALLS_SWEEP_PROFILE
         | PE_X64_UNWIND_IN_CODE_SWEEP_PROFILE => crate::ir::X86_PACKED_CONVERT_IR_SCHEMA_VERSION,
         PE_AARCH64_SWEEP_PROFILE => crate::ir::AARCH64_PE_GAPS_IR_SCHEMA_VERSION,
+        ELF_ARM32_SWEEP_PROFILE => crate::ir::ARMV5_IR_SCHEMA_VERSION,
         PE_I386_ABI_SWEEP_PROFILE => crate::ir::I386_ABI_IR_SCHEMA_VERSION,
         MACHO_READABLE_SWEEP_PROFILE => crate::ir::AARCH64_AES_IR_SCHEMA_VERSION,
         PPU_SWEEP_PROFILE => crate::ir::PPU_CONDITION_IR_SCHEMA_VERSION,
@@ -1447,6 +1456,7 @@ fn profile(name: &str) -> ProfileKey {
         PE_AARCH64_SWEEP_PROFILE => {
             semantic_profiles::with_readable(semantic_profiles::aarch64_pe_gaps())
         }
+        ELF_ARM32_SWEEP_PROFILE => semantic_profiles::with_readable(semantic_profiles::armv5()),
         PE_I386_ABI_SWEEP_PROFILE => {
             semantic_profiles::with_readable(semantic_profiles::i386_abi())
         }
@@ -1556,6 +1566,7 @@ fn profile(name: &str) -> ProfileKey {
                 | READABLE_SWEEP_PROFILE
                 | MACHO_READABLE_SWEEP_PROFILE
                 | ELF_AARCH64_SYSTEM_SWEEP_PROFILE
+                | ELF_ARM32_SWEEP_PROFILE
                 | PE_X64_VEX_EXTRACT_SWEEP_PROFILE
                 | MACHO_SELECTOR_TAIL_SWEEP_PROFILE
                 | MACHO_ARC_SWEEP_PROFILE
@@ -1989,6 +2000,7 @@ fn prepare_earlier_sweep_without_snapshot(
         profile(PE_X64_PACKED_CONVERT_SWEEP_PROFILE),
         profile(PE_X64_FH4_THROW_SWEEP_PROFILE),
         profile(PE_X64_HANDLER_KIND_SWEEP_PROFILE),
+        profile(ELF_ARM32_SWEEP_PROFILE),
         profile(ELF_AARCH64_SYSTEM_SWEEP_PROFILE),
         profile(READABLE_SWEEP_PROFILE),
         profile(PE_X64_VEX_EXTRACT_SWEEP_PROFILE),
@@ -2297,6 +2309,7 @@ fn snapshot_sweep_profile(path: &Path) -> (&'static str, bool) {
         }
         match (header[4], header[5], header[6], &header[18..20]) {
             (2, 1, 1, [183, 0]) => return (ELF_AARCH64_SYSTEM_SWEEP_PROFILE, false),
+            (1, 1, 1, [40, 0]) => return (ELF_ARM32_SWEEP_PROFILE, false),
             (2, 2, 1, [0, 183]) => return (AARCH64_VECTOR_COMPARE_ADD_SWEEP_PROFILE, false),
             _ => {}
         }
@@ -3384,6 +3397,7 @@ impl SweepRunner {
             || manifest.profile.as_ref() == Some(&profile(PE_X64_HANDLER_KIND_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(READABLE_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(ELF_AARCH64_SYSTEM_SWEEP_PROFILE))
+            || manifest.profile.as_ref() == Some(&profile(ELF_ARM32_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(MACHO_READABLE_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(PE_X64_VEX_EXTRACT_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(AARCH64_AES_SWEEP_PROFILE))
@@ -3576,6 +3590,7 @@ impl SweepRunner {
                 SWEEP_PROFILE
                 | READABLE_SWEEP_PROFILE
                 | ELF_AARCH64_SYSTEM_SWEEP_PROFILE
+                | ELF_ARM32_SWEEP_PROFILE
                 | PE_X64_VEX_EXTRACT_SWEEP_PROFILE
                 | MACHO_SELECTOR_TAIL_SWEEP_PROFILE
                 | MACHO_ARC_SWEEP_PROFILE
@@ -7353,6 +7368,52 @@ mod tests {
         assert_ne!(
             profile_id_for(limits, &profile(PE_X64_HANDLER_KIND_SWEEP_PROFILE))?,
             profile_id_for(limits, &profile(READABLE_SWEEP_PROFILE))?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn v126_is_the_default_for_elf_arm32_and_v70_keeps_its_key() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "zword-sweep-v126-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root)?;
+        let path = root.join("arm.elf");
+        let mut header = vec![0_u8; 64];
+        header[..4].copy_from_slice(b"\x7fELF");
+        header[4..7].copy_from_slice(&[1, 1, 1]);
+        header[16..18].copy_from_slice(&1_u16.to_le_bytes());
+        header[18..20].copy_from_slice(&40_u16.to_le_bytes());
+        fs::write(&path, &header)?;
+        let picked = snapshot_sweep_profile(&path).0;
+        // Big-endian Arm keeps v70.
+        header[5] = 2;
+        header[18..20].copy_from_slice(&40_u16.to_be_bytes());
+        fs::write(&path, &header)?;
+        let big_endian = snapshot_sweep_profile(&path).0;
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(picked, ELF_ARM32_SWEEP_PROFILE);
+        assert_eq!(big_endian, SWEEP_PROFILE);
+        assert!(ELF_ARM32_SWEEP_PROFILE.ends_with("+image-sweep-v126"));
+        assert!(is_sealed_profile(ELF_ARM32_SWEEP_PROFILE));
+        let v126 = profile(ELF_ARM32_SWEEP_PROFILE);
+        assert_eq!(v126.ir_schema_version, crate::ir::ARMV5_IR_SCHEMA_VERSION);
+        assert_eq!(
+            v126.semantic_profile,
+            semantic_profiles::with_readable(semantic_profiles::armv5()).id
+        );
+        let v70 = profile(SWEEP_PROFILE);
+        assert_eq!(v70.ir_schema_version, crate::ir::NATIVE_IR_SCHEMA_VERSION);
+        assert_eq!(
+            v70.semantic_profile,
+            semantic_profiles::pre_ppu_condition().id
+        );
+        let limits = DiscoveryLimits::default();
+        assert_ne!(
+            profile_id_for(limits, &latest_semantic_key(v126))?,
+            profile_id_for(limits, &latest_semantic_key(v70))?
         );
         Ok(())
     }

@@ -121,6 +121,10 @@ pub(crate) const AARCH64_PE_GAPS_IR_SCHEMA_VERSION: u32 = 60;
 /// modeled under `__cdecl`, `__stdcall`, `__fastcall` or `__thiscall` from
 /// the evidence `crate::x86_32_abi` reads (`CallConvention::I386`).
 pub(crate) const I386_ABI_IR_SCHEMA_VERSION: u32 = 49;
+/// A32 forms of Armv5TE code that schema 27 leaves unsupported or opaque,
+/// first the APCS frame transfers of `-mapcs-frame` code (`arm32_stack_ir`),
+/// semantic row 83 and sweep profile v126.
+pub(crate) const ARMV5_IR_SCHEMA_VERSION: u32 = 61;
 
 pub use crate::x86_32_abi::{I386Basis, I386Call, I386Kind};
 
@@ -171,6 +175,7 @@ pub(crate) const fn supports_schema(version: u32) -> bool {
             | X86_PACKED_CONVERT_IR_SCHEMA_VERSION
             | I386_ABI_IR_SCHEMA_VERSION
             | AARCH64_PE_GAPS_IR_SCHEMA_VERSION
+            | ARMV5_IR_SCHEMA_VERSION
     )
 }
 
@@ -189,6 +194,30 @@ pub(crate) fn graph_has_aarch64_pe_gaps(graph: &FunctionGraph, earlier_schema: u
                         == LiftStatus::Opaque
                     && lift_aarch64_record(graph, record, AARCH64_PE_GAPS_IR_SCHEMA_VERSION).status
                         != LiftStatus::Opaque
+            })
+}
+
+/// Whether IR schema 61 lifts any instruction of this A32 graph (ELF or raw
+/// firmware) differently from the earlier schema: the Armv5TE forms of
+/// `arm32_stack_ir::lift_apcs` and the later forms of schema 61.
+pub(crate) fn graph_has_armv5(graph: &FunctionGraph, earlier_schema: u32) -> bool {
+    graph.architecture == "arm"
+        && matches!(graph.format.as_str(), "elf" | "raw_firmware")
+        && graph.arm_mode == Some(crate::arm32::ArmMode::Arm)
+        && (ARM32_IR_SCHEMA_VERSION..ARMV5_IR_SCHEMA_VERSION).contains(&earlier_schema)
+        && graph
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|record| {
+                let earlier =
+                    arm32_ir::lift_record(record, crate::arm32::ArmMode::Arm, earlier_schema);
+                let armv5 = arm32_ir::lift_record(
+                    record,
+                    crate::arm32::ArmMode::Arm,
+                    ARMV5_IR_SCHEMA_VERSION,
+                );
+                earlier.status != armv5.status || earlier.effects != armv5.effects
             })
 }
 

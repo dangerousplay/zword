@@ -18,7 +18,7 @@ use super::eval::{self, Control, Exec, Machine, Nzcv, Stop, Writes};
 use super::memory::{Loader, Memory, Region, RegionKind};
 use crate::analysis::InstructionRecord;
 use crate::arm32::ArmMode;
-use crate::ir::{LiftStatus, NATIVE_IR_SCHEMA_VERSION, lift_arm32_record};
+use crate::ir::{ARMV5_IR_SCHEMA_VERSION, LiftStatus, lift_arm32_record};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -43,6 +43,9 @@ struct Case {
     registers: [u32; 15],
     nzcv: u8,
     seed: u32,
+    /// Words written over the window after the seed fill: offset, value.
+    #[serde(default)]
+    patch: Vec<(usize, u32)>,
     out: Expected,
 }
 
@@ -107,6 +110,15 @@ fn window(seed: u32, size: usize) -> Vec<u8> {
         .collect()
 }
 
+/// The window a case starts from: the seed fill, then the case's patches.
+fn initial_window(case: &Case, size: usize) -> Vec<u8> {
+    let mut bytes = window(case.seed, size);
+    for &(offset, word) in &case.patch {
+        bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
 fn nzcv_of(bits: u8) -> Nzcv {
     Nzcv {
         n: Some(bits & 8 != 0),
@@ -142,7 +154,7 @@ fn run(document: &Document, case: &Case) -> (Outcome, String) {
         pe_import: None,
         xbe_kernel_import: None,
     };
-    let lifted = lift_arm32_record(&record, ArmMode::Arm, NATIVE_IR_SCHEMA_VERSION);
+    let lifted = lift_arm32_record(&record, ArmMode::Arm, ARMV5_IR_SCHEMA_VERSION);
     if lifted.status != LiftStatus::Exact {
         return (Outcome::NotExact, String::new());
     }
@@ -152,7 +164,7 @@ fn run(document: &Document, case: &Case) -> (Outcome, String) {
         machine.set(&format!("arm_r{number}"), u128::from(*value));
     }
     machine.nzcv = nzcv_of(case.nzcv);
-    let initial = window(case.seed, document.memory_size);
+    let initial = initial_window(case, document.memory_size);
     let mut memory = Memory::new(Loader::new(None), 1 << 20, 1 << 20);
     memory
         .map(Region {
@@ -181,7 +193,12 @@ fn run(document: &Document, case: &Case) -> (Outcome, String) {
     }
 
     let mut differences = String::new();
-    if !matches!(control, Control::Next) && control != Control::Jump(next) {
+    // A return case loads the trampoline's continuation into PC, so every
+    // agreeing case continues at the next word.
+    if !matches!(control, Control::Next)
+        && control != Control::Jump(next)
+        && control != Control::Return(next)
+    {
         let _ = write!(differences, " control {control:?};");
     }
     for (number, before) in case.registers.iter().enumerate() {

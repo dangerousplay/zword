@@ -194,6 +194,39 @@ def swap_form(byte):
     return Form("swpb" if byte else "swp", make)
 
 
+def apcs_form(name, base_reg, preindex, up, writeback, load, required, pc_slot):
+    """An APCS frame transfer: `required` registers plus a random r4-r10 subset.
+
+    A load that includes PC returns: `pc_slot` patches the loaded PC word
+    with the trampoline's continuation (CODE_ADDRESS + 4), so the run goes on
+    as if the instruction had fallen through.
+    """
+    def make(rng):
+        extra = [r for r in range(4, 11) if rng.random() < 0.4]
+        mask = sum(1 << r for r in set(extra) | set(required))
+        word = (0xE8000000 | (preindex << 24) | (up << 23) | (writeback << 21) | (load << 20)
+                | (base_reg << 16) | mask)
+        constraints = {"base": base_reg, "size": 4, "apcs": True}
+        if pc_slot:
+            count = bin(mask).count("1")
+            # The PC is the highest register: the last word of the block.
+            constraints["pc_word"] = 4 * (count - 1) if up else -4
+        return word, constraints
+    return Form(name, make)
+
+
+APCS_FORMS = [
+    # push {..., fp, ip, lr, pc}: stmdb sp!, the APCS prologue.
+    apcs_form("push apcs", 13, 1, 0, 1, 0, (11, 12, 14, 15), False),
+    # ldm sp, {..., fp, sp, pc}: the APCS return.
+    apcs_form("ldm sp apcs return", 13, 0, 1, 0, 1, (11, 13, 15), True),
+    # ldm sp, {..., fp, sp, lr}: the APCS epilogue before a tail call.
+    apcs_form("ldm sp apcs", 13, 0, 1, 0, 1, (11, 13, 14), False),
+    # ldmdb fp, {..., fp, sp, pc}: the APCS return through the frame pointer.
+    apcs_form("ldmdb fp apcs return", 11, 1, 0, 0, 1, (11, 13, 15), True),
+]
+
+
 def forms():
     out = []
     for opcode in DP:
@@ -224,6 +257,10 @@ def forms():
 
 def state_for(rng, constraints):
     regs = [rng.choice(SPECIAL) if rng.random() < 0.35 else rng.getrandbits(32) for _ in range(15)]
+    if constraints.get("apcs"):
+        # Room for a full block on either side of the base.
+        regs[constraints["base"]] = WINDOW_MID + rng.randrange(-4, 4) * 4
+        return regs
     if "base" in constraints:
         align = 8 if constraints["size"] == 8 else max(1, constraints["size"])
         base = WINDOW_MID + rng.randrange(-8, 8) * max(align, 4)
@@ -233,8 +270,16 @@ def state_for(rng, constraints):
     return regs
 
 
+def initial_memory(case):
+    """The window's bytes: xorshift from the seed, then the case's patches."""
+    memory = bytearray(xorshift_bytes(case["seed"], MEMORY_SIZE))
+    for offset, word in case.get("patch", []):
+        memory[offset:offset + 4] = struct.pack("<I", word)
+    return bytes(memory)
+
+
 def run(runner, cases):
-    data = b"".join(struct.pack("<I15II", c["word"], *c["in"], c["nzcv"] << 28) + xorshift_bytes(c["seed"], MEMORY_SIZE)
+    data = b"".join(struct.pack("<I15II", c["word"], *c["in"], c["nzcv"] << 28) + initial_memory(c)
                     for c in cases)
     proc = subprocess.run(["qemu-arm-static", "-cpu", "arm926", runner], input=data, capture_output=True, check=True)
     record = 4 + 64 + MEMORY_SIZE
@@ -243,7 +288,7 @@ def run(runner, cases):
     for i, c in enumerate(cases):
         raw = proc.stdout[i * record:(i + 1) * record]
         signal, *values = struct.unpack("<I15II", raw[:68])
-        before = xorshift_bytes(c["seed"], MEMORY_SIZE)
+        before = initial_memory(c)
         after = raw[68:]
         c["signal"] = signal
         c["out"] = {
@@ -278,12 +323,29 @@ def main():
                 word, constraints = form.make(rng)
                 plan.append((form.name, word, constraints))
 
+    def add_cases(plan, rng):
+        for name, word, constraints in plan:
+            for _ in range(args.states):
+                case = {"form": name, "word": f"{word:08x}", "word_int": word,
+                        "in": state_for(rng, constraints), "nzcv": rng.randrange(16),
+                        "seed": rng.getrandbits(32) | 1}
+                if "pc_word" in constraints:
+                    slot = case["in"][constraints["base"]] + constraints["pc_word"] - MEMORY_BASE
+                    case["patch"] = [[slot, CODE_ADDRESS + 4]]
+                cases.append(case)
+
     cases = []
-    for name, word, constraints in plan:
-        for _ in range(args.states):
-            cases.append({"form": name, "word": f"{word:08x}", "word_int": word,
-                          "in": state_for(rng, constraints), "nzcv": rng.randrange(16),
-                          "seed": rng.getrandbits(32) | 1})
+    add_cases(plan, rng)
+    if not args.words_file:
+        # Forms added later draw from their own generator, so the cases
+        # above keep their words and states.
+        apcs_rng = random.Random(args.seed + 1)
+        apcs_plan = []
+        for form in APCS_FORMS:
+            for _ in range(args.words):
+                word, constraints = form.make(apcs_rng)
+                apcs_plan.append((form.name, word, constraints))
+        add_cases(apcs_plan, apcs_rng)
     for c in cases:
         c["word"] = c.pop("word_int")
     run(args.runner, cases)

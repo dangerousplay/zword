@@ -4,9 +4,9 @@ use iced_x86::FlowControl;
 
 use super::{
     ARM32_CONTROL_IR_SCHEMA_VERSION, ARM32_PARALLEL_IR_SCHEMA_VERSION,
-    ARM32_TRANSFERS_IR_SCHEMA_VERSION, ARM32_WIDE_IR_SCHEMA_VERSION, Arm32Condition, BinaryOp,
-    ControlTarget, Effect, EffectiveAddress, EffectiveAddressParts, FlagRule, InstructionIr,
-    LiftStatus, Location, PackedBinaryOp, RegisterSlice, SelectCondition,
+    ARM32_TRANSFERS_IR_SCHEMA_VERSION, ARM32_WIDE_IR_SCHEMA_VERSION, ARMV5_IR_SCHEMA_VERSION,
+    Arm32Condition, BinaryOp, ControlTarget, Effect, EffectiveAddress, EffectiveAddressParts,
+    FlagRule, InstructionIr, LiftStatus, Location, PackedBinaryOp, RegisterSlice, SelectCondition,
     THUMB_IT_IR_SCHEMA_VERSION, Value, binary, decode_hex_into, opaque, unsupported,
 };
 use crate::analysis::InstructionRecord;
@@ -83,6 +83,11 @@ pub(super) fn lift_record(
         } else {
             None
         }
+    });
+    let upgraded = upgraded.or_else(|| {
+        (schema_version >= ARMV5_IR_SCHEMA_VERSION && mode == ArmMode::Arm)
+            .then(|| stack::lift_apcs(bytes, record.address, &decoded))
+            .flatten()
     });
     let upgraded = upgraded.or_else(|| {
         (schema_version >= ARM32_CONTROL_IR_SCHEMA_VERSION)
