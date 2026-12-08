@@ -16,10 +16,12 @@ The driver covers the shapes found in real ARMv5 vendor modules:
 | `demo_platform-gcc55.ko` | GCC 5.5.0 + GNU Binutils 2.29.1 (Buildroot 2018.02.7, `arm-buildroot-linux-uclibcgnueabi-`) | APCS: `mov ip, sp; push {…, fp, ip, lr, pc}; sub fp, ip, #4` … `ldm sp, {…, fp, sp, pc}` |
 | `demo_platform-clang.ko` | Clang/LLD 23.1.5 (`--target=armv5te-unknown-linux-gnueabi`) | AAPCS |
 
-Both are relocatable (`ld -r`), like modules built by Kbuild. The flags are those of an ARMv5TE Linux 4.4 kernel with `CONFIG_FRAME_POINTER`.
+`relocs-gcc55.o` is assembled from `relocs.S` by the same GCC 5.5 with `-march=armv7-a`, which `movw`/`movt` need. It holds one site for each Arm relocation type the layout applies: CALL, JUMP24, PC24, V4BX, MOVW_ABS_NC, MOVT_ABS, ABS32, REL32, TARGET1 and PREL31. Each site has a non-zero implicit addend where its type has one. It also holds an R_ARM_NONE site and an R_ARM_THM_CALL site, which the layout does not apply.
+
+The two modules are relocatable (`ld -r`), like modules built by Kbuild. The flags are those of an ARMv5TE Linux 4.4 kernel with `CONFIG_FRAME_POINTER`.
 
 ```sh
 ARMV5_GCC55_PREFIX=/path/to/arm-buildroot-linux-uclibcgnueabi- sh build.sh
 ```
 
-The recipe reproduces both objects byte for byte. The dumps come from the GNU `readelf` and `objdump` of the same Binutils: LLVM 23's ARMv5TE decoder prints `smull` (`e0c10392`) as `<unknown>`.
+The recipe reproduces all three objects byte for byte. The dumps come from the GNU `readelf` and `objdump` of the same Binutils: LLVM 23's ARMv5TE decoder prints `smull` (`e0c10392`) as `<unknown>`.

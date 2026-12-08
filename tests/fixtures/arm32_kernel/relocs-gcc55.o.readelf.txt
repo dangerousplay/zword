@@ -1,0 +1,70 @@
+ELF Header:
+  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
+  Class:                             ELF32
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              REL (Relocatable file)
+  Machine:                           ARM
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          0 (bytes into file)
+  Start of section headers:          616 (bytes into file)
+  Flags:                             0x5000000, Version5 EABI
+  Size of this header:               52 (bytes)
+  Size of program headers:           0 (bytes)
+  Number of program headers:         0
+  Size of section headers:           40 (bytes)
+  Number of section headers:         9
+  Section header string table index: 8
+
+Section Headers:
+  [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
+  [ 0]                   NULL            00000000 000000 000000 00      0   0  0
+  [ 1] .text             PROGBITS        00000000 000034 000038 00  AX  0   0  4
+  [ 2] .rel.text         REL             00000000 0001c8 000060 08   I  6   1  4
+  [ 3] .data             PROGBITS        00000000 00006c 000010 00  WA  0   0  1
+  [ 4] .bss              NOBITS          00000000 00007c 000000 00  WA  0   0  1
+  [ 5] .ARM.attributes   ARM_ATTRIBUTES  00000000 00007c 00001d 00      0   0  1
+  [ 6] .symtab           SYMTAB          00000000 00009c 0000f0 10      7  10  4
+  [ 7] .strtab           STRTAB          00000000 00018c 00003c 00      0   0  1
+  [ 8] .shstrtab         STRTAB          00000000 000228 000040 00      0   0  1
+Key to Flags:
+  W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
+  L (link order), O (extra OS processing required), G (group), T (TLS),
+  C (compressed), x (unknown), o (OS specific), E (exclude),
+  y (purecode), p (processor specific)
+
+Relocation section '.rel.text' at offset 0x1c8 contains 12 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  00000b1c R_ARM_CALL             00000000   ext_call
+00000004  00000c1d R_ARM_JUMP24           00000000   ext_jump
+00000008  00000b01 R_ARM_PC24             00000000   ext_call
+0000000c  00000028 R_ARM_V4BX            
+00000010  00000d2b R_ARM_MOVW_ABS_NC      00000000   table
+00000014  00000d2c R_ARM_MOVT_ABS         00000000   table
+00000020  00000e02 R_ARM_ABS32            00000000   ext_data
+00000024  00000e03 R_ARM_REL32            00000000   ext_data
+00000028  00000d26 R_ARM_TARGET1          00000000   table
+0000002c  00000a2a R_ARM_PREL31           00000000   caller
+00000030  00000000 R_ARM_NONE            
+00000034  00000b0a R_ARM_THM_CALL         00000000   ext_call
+
+Symbol table '.symtab' contains 15 entries:
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+     0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND 
+     1: 00000000     0 SECTION LOCAL  DEFAULT    1 
+     2: 00000000     0 SECTION LOCAL  DEFAULT    3 
+     3: 00000000     0 SECTION LOCAL  DEFAULT    4 
+     4: 00000000     0 NOTYPE  LOCAL  DEFAULT    1 $a
+     5: 00000008     0 NOTYPE  LOCAL  DEFAULT    1 $d
+     6: 0000000c     0 NOTYPE  LOCAL  DEFAULT    1 $a
+     7: 0000001c     0 NOTYPE  LOCAL  DEFAULT    1 local_helper
+     8: 00000020     0 NOTYPE  LOCAL  DEFAULT    1 $d
+     9: 00000000     0 SECTION LOCAL  DEFAULT    5 
+    10: 00000000    32 FUNC    GLOBAL DEFAULT    1 caller
+    11: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND ext_call
+    12: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND ext_jump
+    13: 00000000     0 NOTYPE  GLOBAL DEFAULT    3 table
+    14: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND ext_data

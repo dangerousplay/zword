@@ -857,6 +857,8 @@ fn damaged_objects_never_panic() {
         "demo-mingw-x86_64.obj",
         "demo-msvc-x86_64.obj",
         "demo-msvc-arm64.obj",
+        "../arm32_kernel/relocs-gcc55.o",
+        "../arm32_kernel/demo_platform-gcc55.ko",
     ] {
         let original = read_fixture(name);
         let lay = |bytes: &[u8]| {
@@ -1203,5 +1205,244 @@ fn real_kernel_modules_lay_out() {
             path.display(),
             layout.report.unapplied_examples
         );
+    }
+}
+
+fn arm_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/arm32_kernel")
+        .join(name)
+}
+
+/// Lay out an Arm fixture and open the derived image.
+fn arm_laid_out(scratch: &Scratch, name: &str) -> (Image, LayoutReport) {
+    let bytes = std::fs::read(arm_fixture(name)).unwrap();
+    let layout = zword::elf_rel::layout(&bytes, "test").unwrap();
+    let path = scratch.file(&format!("{name}.laid-out"), &layout.bytes);
+    (Image::open(&path).unwrap(), layout.report)
+}
+
+/// A32 `b`/`bl` target: PC (the branch plus 8) plus imm24 << 2.
+fn a32_branch_target(image: &Image, address: u64) -> u64 {
+    let imm = word(image, address) & 0x00ff_ffff;
+    let offset = i64::from(((imm << 8) as i32) >> 6);
+    (address + 8).wrapping_add_signed(offset)
+}
+
+fn extern_stub(report: &LayoutReport, name: &str) -> u64 {
+    report
+        .externs
+        .iter()
+        .find(|row| row.name == name)
+        .unwrap_or_else(|| panic!("no extern {name}"))
+        .stub
+}
+
+/// relocs-gcc55.o: one site per Arm relocation type (relocs.S and
+/// relocs-gcc55.o.readelf.txt). REL rows: each addend is the stored field.
+/// Layout v2: .text at 0x10000; the stubs of ext_call and ext_jump at
+/// 0x12000 and 0x12010, slots at 0x13000, the marker page at 0x14000,
+/// ext_data's cell at 0x15000; .data (table) at 0x16000.
+#[test]
+fn arm_relocation_types_apply_with_implicit_addends() {
+    let scratch = Scratch::new("arm-relocs");
+    let (image, report) = arm_laid_out(&scratch, "relocs-gcc55.o");
+    assert_eq!(report.architecture, "arm");
+    assert_eq!(image.info.architecture, "arm");
+    assert_eq!(
+        report
+            .externs
+            .iter()
+            .map(|row| (row.name.as_str(), row.kind.as_str(), row.stub, row.slot))
+            .collect::<Vec<_>>(),
+        [
+            ("ext_call", "code", 0x12000, 0x13000),
+            ("ext_jump", "code", 0x12010, 0x13004),
+            ("ext_data", "data", 0x15000, 0x13008),
+        ]
+    );
+    // CALL, JUMP24 and PC24 (stored imm24 -2: addend -8).
+    assert_eq!(word(&image, 0x10000), 0xeb00_07fe);
+    assert_eq!(a32_branch_target(&image, 0x10000), 0x12000);
+    assert_eq!(a32_branch_target(&image, 0x10004), 0x12010);
+    assert_eq!(a32_branch_target(&image, 0x10008), 0x12000);
+    // V4BX keeps `bx lr`.
+    assert_eq!(word(&image, 0x1000c), 0xe12f_ff1e);
+    // MOVW/MOVT of table + 0x1234 = 0x17234.
+    assert_eq!(word(&image, 0x10010), 0xe307_0234);
+    assert_eq!(word(&image, 0x10014), 0xe340_0001);
+    // ABS32 ext_data + 8; REL32 ext_data + 8 - P; TARGET1 table + 4.
+    assert_eq!(word(&image, 0x10020), 0x15008);
+    assert_eq!(word(&image, 0x10024), 0x15008 - 0x10024);
+    assert_eq!(word(&image, 0x10028), 0x16004);
+    // PREL31: caller + 0x10 - P in the low 31 bits, bit 31 kept.
+    assert_eq!(
+        word(&image, 0x1002c),
+        0x8000_0000 | (0x10010u32.wrapping_sub(0x1002c) & 0x7fff_ffff)
+    );
+    // NONE leaves its word; THM_CALL is not applied and is counted.
+    assert_eq!(word(&image, 0x10030), 0x1234_5678);
+    assert_eq!(word(&image, 0x10034), 0xf7ff_fffe);
+    assert_eq!(report.relocations_applied, 10);
+    assert_eq!(report.relocations_unapplied, 1);
+    assert!(report.unapplied_examples[0].starts_with("type 10 at .text+0x34"));
+    // The stub: ldr ip, [pc, #4]; ldr pc, [ip]; udf; .word slot.
+    assert_eq!(
+        (0..4)
+            .map(|i| word(&image, 0x12000 + 4 * i))
+            .collect::<Vec<_>>(),
+        [0xe59f_c004, 0xe59c_f000, 0xe7f0_00f0, 0x13000]
+    );
+}
+
+/// demo_platform-gcc55.ko: GCC 5.5 module (demo_platform-gcc55.ko.objdump.txt).
+/// .text (0x450 bytes) at 0x10000, .init.text at 0x10450.
+#[test]
+fn arm_kernel_module_is_laid_out_with_its_relocations_applied() {
+    let scratch = Scratch::new("arm-module");
+    let (image, report) = arm_laid_out(&scratch, "demo_platform-gcc55.ko");
+    assert_eq!(report.relocations_unapplied, 0);
+    assert_eq!(report.relocations_applied, 49);
+    let section = |name: &str| {
+        report
+            .sections
+            .iter()
+            .find(|row| row.name == name)
+            .unwrap_or_else(|| panic!("no section {name}"))
+            .address
+    };
+    assert_eq!(section(".text"), 0x10000);
+    assert_eq!(section(".init.text"), 0x10450);
+    // init_module: ldr r0, =.rodata.str1.4+0x1c; bl printk; ...;
+    // b __platform_driver_register.
+    let format = word(&image, 0x10450 + 0x28);
+    assert_eq!(u64::from(format), section(".rodata.str1.4") + 0x1c);
+    assert_eq!(c_string(&image, u64::from(format)), "demo: init\n");
+    assert_eq!(
+        a32_branch_target(&image, 0x10450 + 0x10),
+        extern_stub(&report, "printk")
+    );
+    assert_eq!(
+        a32_branch_target(&image, 0x10450 + 0x24),
+        extern_stub(&report, "__platform_driver_register")
+    );
+}
+
+/// Both Arm modules sweep without relinking; their functions are the
+/// defined text symbols of `nm` (aliases share an address) and calls name
+/// the kernel imports.
+#[test]
+fn arm_kernel_modules_sweep_with_symbol_and_import_names() {
+    let scratch = Scratch::new("arm-store");
+    let store = scratch.0.join("store");
+    let store = store.to_str().unwrap();
+    for module in ["demo_platform-gcc55.ko", "demo_platform-clang.ko"] {
+        let path = arm_fixture(module);
+        let imported = zword(&["import", path.to_str().unwrap(), "--store", store]);
+        let id = imported["binary_id"].as_str().unwrap().to_owned();
+        let plan = zword(&["sweep-prepare", &id, "--store", store]);
+        let warnings = plan["discovery_warnings"].to_string();
+        assert!(
+            warnings.contains("laid out by zword"),
+            "{module}: {warnings}"
+        );
+        let sweep_id = plan["sweep_id"].as_str().unwrap().to_owned();
+        let run = zword(&["sweep-run", &id, &sweep_id, "--all", "--store", store]);
+        assert_eq!(run["progress"]["pending"], 0, "{module}");
+        assert_eq!(run["progress"]["failed"], 0, "{module}");
+        for name in [
+            "demo_probe",
+            "demo_remove",
+            "demo_ioctl",
+            "demo_irq",
+            "demo_open",
+            "demo_release",
+            "demo_get_fops",
+            "demo_rate_to_divider",
+        ] {
+            let found = zword(&["find-function", &id, name, "--store", store]);
+            assert!(
+                found["matches"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["name"] == name),
+                "{module}: {name} not found: {found}"
+            );
+        }
+        // Every candidate is a defined text symbol (nm; the readelf dump
+        // beside the module) or a call stub named after a kernel import. The
+        // init and exit aliases share one address each, so one name of each
+        // pair is listed.
+        let page = zword(&[
+            "sweep-page",
+            &id,
+            &sweep_id,
+            "--limit",
+            "100",
+            "--store",
+            store,
+        ]);
+        let names: Vec<String> = page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["candidate"]["name"].as_str().unwrap_or("").to_owned())
+            .collect();
+        let imports = [
+            "__aeabi_uldivmod",
+            "__copy_from_user",
+            "__copy_to_user",
+            "devm_kmalloc",
+            "platform_get_resource",
+            "devm_ioremap_resource",
+            "platform_get_irq",
+            "request_threaded_irq",
+            "printk",
+            "free_irq",
+            "__platform_driver_register",
+            "platform_driver_unregister",
+        ];
+        let mut functions: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !imports.contains(name))
+            .collect();
+        functions.sort_unstable();
+        let alias = |linked: &'static str, local: &'static str| {
+            if functions.contains(&linked) {
+                linked
+            } else {
+                local
+            }
+        };
+        let mut expected = vec![
+            "demo_get_fops",
+            "demo_ioctl",
+            "demo_irq",
+            "demo_open",
+            "demo_probe",
+            "demo_rate_to_divider",
+            "demo_release",
+            "demo_remove",
+            alias("init_module", "demo_init"),
+            alias("cleanup_module", "demo_exit"),
+        ];
+        expected.sort_unstable();
+        assert_eq!(functions, expected, "{module}");
+        assert_eq!(
+            names.len(),
+            expected.len() + imports.len(),
+            "{module}: {names:?}"
+        );
+        let decompiled = zword(&["decompile", &id, "demo_probe", "--store", store]);
+        let text = decompiled["pseudocode"].as_str().unwrap_or_default();
+        for import in [
+            "devm_kmalloc(",
+            "platform_get_irq(",
+            "request_threaded_irq(",
+        ] {
+            assert!(text.contains(import), "{module}: {text}");
+        }
     }
 }

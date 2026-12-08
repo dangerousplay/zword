@@ -1,0 +1,35 @@
+
+relocs-gcc55.o:     file format elf32-littlearm
+
+
+Disassembly of section .text:
+
+00000000 <caller>:
+   0:	ebfffffe 	bl	0 <ext_call>
+			0: R_ARM_CALL	ext_call
+   4:	eafffffe 	b	0 <ext_jump>
+			4: R_ARM_JUMP24	ext_jump
+   8:	ebfffffe 	.word	0xebfffffe
+			8: R_ARM_PC24	ext_call
+   c:	e12fff1e 	bx	lr
+			c: R_ARM_V4BX	*ABS*
+  10:	e3010234 	movw	r0, #4660	; 0x1234
+			10: R_ARM_MOVW_ABS_NC	table
+  14:	e3410234 	movt	r0, #4660	; 0x1234
+			14: R_ARM_MOVT_ABS	table
+  18:	ebffffff 	bl	1c <local_helper>
+
+0000001c <local_helper>:
+  1c:	e12fff1e 	bx	lr
+  20:	00000008 	.word	0x00000008
+			20: R_ARM_ABS32	ext_data
+  24:	00000008 	.word	0x00000008
+			24: R_ARM_REL32	ext_data
+  28:	00000004 	.word	0x00000004
+			28: R_ARM_TARGET1	table
+  2c:	80000010 	.word	0x80000010
+			2c: R_ARM_PREL31	caller
+  30:	12345678 	.word	0x12345678
+			30: R_ARM_NONE	*ABS*
+  34:	f7fffffe 	.word	0xf7fffffe
+			34: R_ARM_THM_CALL	ext_call

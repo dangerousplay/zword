@@ -4,8 +4,10 @@
 //! An object's sections have no addresses and its code holds placeholders
 //! where the linker will write call, jump and data targets. To analyze it as
 //! code, zword assigns each allocated section a synthetic address, applies
-//! the object's relocations (x86-64 and AArch64 types that GCC and Clang
-//! emit), and writes the result as a linked ELF64 image (`ET_EXEC`):
+//! the object's relocations (x86-64, AArch64 and 32-bit Arm types that GCC
+//! and Clang emit), and writes the result as a linked image (`ET_EXEC`) of the
+//! object's class: ELF64 for x86-64 and AArch64, ELF32 for Arm (Linux kernel
+//! modules of ARMv5 and later; REL tables with implicit addends):
 //!
 //! - allocated sections are grouped by kind (code, read-only data, writable
 //!   data, zero-fill), each group on fresh pages from [`LAYOUT_BASE`], each
@@ -22,7 +24,7 @@
 //! - each undefined symbol gets a synthesized import slot (`.got`, bound by a
 //!   `GLOB_DAT` row of `.rela.dyn` to a `.dynsym` entry). One that a branch
 //!   relocation names also gets a stub that jumps through the slot
-//!   (`.plt.got` on x86-64, `.plt` on AArch64), so calls to it are named like
+//!   (`.plt.got` on x86-64, `.plt` on AArch64 and Arm), so calls to it are named like
 //!   calls to an import of a linked program; any other gets a zero-filled data
 //!   cell (`.zword.extern`). Stubs and cells carry the symbol's name;
 //! - a trailer records what was inferred (see [`LayoutReport`]).
@@ -120,6 +122,10 @@ const STT_TLS: u8 = 6;
 const STB_LOCAL: u8 = 0;
 const EM_X86_64: u16 = 62;
 const EM_AARCH64: u16 = 183;
+const EM_ARM: u16 = 40;
+/// The architecture name of 32-bit Arm objects, as the image reader names
+/// 32-bit Arm ELF images.
+const ARM: &str = "arm";
 
 /// Trailer magic of a derived image: the last bytes of the file are
 /// `MAGIC`, the layout version (u32), the report offset and length (u64).
@@ -201,18 +207,20 @@ pub struct ObjectLayout {
     pub report: LayoutReport,
 }
 
-/// The architecture of a little-endian ELF64 relocatable object this module
-/// lays out, from its header bytes (at least 20). `None` for anything else.
+/// The architecture of a little-endian relocatable object this module lays
+/// out, from its header bytes (at least 20): ELF64 x86-64 or AArch64, or
+/// ELF32 Arm. `None` for anything else.
 pub fn relocatable_architecture(header: &[u8]) -> Option<&'static str> {
-    if header.len() < 20 || &header[..4] != b"\x7fELF" || header[4] != 2 || header[5] != 1 {
+    if header.len() < 20 || &header[..4] != b"\x7fELF" || header[5] != 1 {
         return None;
     }
     if u16::from_le_bytes([header[16], header[17]]) != 1 {
         return None;
     }
-    match u16::from_le_bytes([header[18], header[19]]) {
-        EM_X86_64 => Some("x86_64"),
-        EM_AARCH64 => Some("aarch64"),
+    match (header[4], u16::from_le_bytes([header[18], header[19]])) {
+        (2, EM_X86_64) => Some("x86_64"),
+        (2, EM_AARCH64) => Some("aarch64"),
+        (1, EM_ARM) => Some(ARM),
         _ => None,
     }
 }
@@ -247,9 +255,105 @@ pub fn unsupported_reason(header: &[u8]) -> Option<String> {
     let order = if little { "little" } else { "big" };
     Some(format!(
         "relocatable ELF object (ET_REL) for {machine} ({class}, {order}-endian): zword lays out \
-         and relocates little-endian ELF64 x86-64 and AArch64 objects only, so this object's \
-         sections have no addresses and its code is not analyzed"
+         and relocates little-endian ELF64 x86-64 and AArch64 and ELF32 Arm objects only, so \
+         this object's sections have no addresses and its code is not analyzed"
     ))
+}
+
+/// The ELF class of an object and of the image laid out from it: ELF64 for
+/// x86-64 and AArch64, ELF32 for Arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ElfClass {
+    Elf32,
+    Elf64,
+}
+
+impl ElfClass {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Elf32 => "ELF32",
+            Self::Elf64 => "ELF64",
+        }
+    }
+
+    /// Bytes of an address, offset or size field.
+    fn word_bytes(self) -> usize {
+        match self {
+            Self::Elf32 => 4,
+            Self::Elf64 => 8,
+        }
+    }
+
+    fn header_bytes(self) -> usize {
+        match self {
+            Self::Elf32 => 52,
+            Self::Elf64 => 64,
+        }
+    }
+
+    fn section_header_bytes(self) -> usize {
+        match self {
+            Self::Elf32 => 40,
+            Self::Elf64 => 64,
+        }
+    }
+
+    fn program_header_bytes(self) -> usize {
+        match self {
+            Self::Elf32 => 32,
+            Self::Elf64 => 56,
+        }
+    }
+
+    fn symbol_bytes(self) -> usize {
+        match self {
+            Self::Elf32 => 16,
+            Self::Elf64 => 24,
+        }
+    }
+
+    fn relocation_bytes(self, rela: bool) -> usize {
+        match (self, rela) {
+            (Self::Elf32, false) => 8,
+            (Self::Elf32, true) => 12,
+            (Self::Elf64, false) => 16,
+            (Self::Elf64, true) => 24,
+        }
+    }
+
+    /// Append the low `word_bytes` bytes of `value`.
+    fn push_word(self, out: &mut Vec<u8>, value: u64) {
+        out.extend_from_slice(&value.to_le_bytes()[..self.word_bytes()]);
+    }
+
+    /// One symbol table row.
+    fn symbol_row(
+        self,
+        name: u32,
+        info: u8,
+        other: u8,
+        shndx: u16,
+        value: u64,
+        size: u64,
+    ) -> Vec<u8> {
+        let mut row = Vec::with_capacity(self.symbol_bytes());
+        row.extend_from_slice(&name.to_le_bytes());
+        match self {
+            Self::Elf32 => {
+                self.push_word(&mut row, value);
+                self.push_word(&mut row, size);
+                row.extend_from_slice(&[info, other]);
+                row.extend_from_slice(&shndx.to_le_bytes());
+            }
+            Self::Elf64 => {
+                row.extend_from_slice(&[info, other]);
+                row.extend_from_slice(&shndx.to_le_bytes());
+                self.push_word(&mut row, value);
+                self.push_word(&mut row, size);
+            }
+        }
+        row
+    }
 }
 
 #[derive(Clone)]
@@ -361,33 +465,85 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         MAX_OBJECT_BYTES >> 20
     );
     let architecture = relocatable_architecture(bytes)
-        .context("not a little-endian ELF64 x86-64 or AArch64 relocatable object")?;
-    ensure!(bytes.len() >= 64, "ELF64 header is truncated");
+        .context("not a little-endian ELF64 x86-64 or AArch64 or ELF32 Arm relocatable object")?;
     let x86 = architecture == "x86_64";
-    let section_offset = u64_at(bytes, 40)?;
-    let section_entry = u16_at(bytes, 58)?;
-    let mut section_count = u64::from(u16_at(bytes, 60)?);
-    let mut names_index = u32::from(u16_at(bytes, 62)?);
+    let arm = architecture == ARM;
+    let class = if arm {
+        ElfClass::Elf32
+    } else {
+        ElfClass::Elf64
+    };
+    let header_bytes = class.header_bytes();
+    ensure!(bytes.len() >= header_bytes, "ELF header is truncated");
+    let (section_offset, section_entry, section_count, names_index) = match class {
+        ElfClass::Elf64 => (
+            u64_at(bytes, 40)?,
+            u16_at(bytes, 58)?,
+            u16_at(bytes, 60)?,
+            u16_at(bytes, 62)?,
+        ),
+        ElfClass::Elf32 => (
+            u64::from(u32_at(bytes, 32)?),
+            u16_at(bytes, 46)?,
+            u16_at(bytes, 48)?,
+            u16_at(bytes, 50)?,
+        ),
+    };
+    let mut section_count = u64::from(section_count);
+    let mut names_index = u32::from(names_index);
+    let section_header_bytes = class.section_header_bytes();
     ensure!(
-        section_offset != 0 && section_entry == 64,
-        "relocatable object has no ELF64 section header table"
+        section_offset != 0 && usize::from(section_entry) == section_header_bytes,
+        "relocatable object has no {} section header table",
+        class.name()
     );
     let header_at = |index: u64| -> Result<usize> {
         let at = section_offset
-            .checked_add(index.checked_mul(64).context("section index overflow")?)
+            .checked_add(
+                index
+                    .checked_mul(section_header_bytes as u64)
+                    .context("section index overflow")?,
+            )
             .context("section header offset overflow")?;
         let at = usize::try_from(at)?;
         ensure!(
-            at.checked_add(64).is_some_and(|end| end <= bytes.len()),
+            at.checked_add(section_header_bytes)
+                .is_some_and(|end| end <= bytes.len()),
             "section header {index} lies past the end of the object"
         );
         Ok(at)
     };
+    let read_section = |at: usize| -> Result<Section> {
+        Ok(match class {
+            ElfClass::Elf64 => Section {
+                name: u32_at(bytes, at)?.to_string(),
+                kind: u32_at(bytes, at + 4)?,
+                flags: u64_at(bytes, at + 8)?,
+                offset: u64_at(bytes, at + 24)?,
+                size: u64_at(bytes, at + 32)?,
+                link: u32_at(bytes, at + 40)?,
+                info: u32_at(bytes, at + 44)?,
+                align: u64_at(bytes, at + 48)?,
+                entry_size: u64_at(bytes, at + 56)?,
+            },
+            ElfClass::Elf32 => Section {
+                name: u32_at(bytes, at)?.to_string(),
+                kind: u32_at(bytes, at + 4)?,
+                flags: u64::from(u32_at(bytes, at + 8)?),
+                offset: u64::from(u32_at(bytes, at + 16)?),
+                size: u64::from(u32_at(bytes, at + 20)?),
+                link: u32_at(bytes, at + 24)?,
+                info: u32_at(bytes, at + 28)?,
+                align: u64::from(u32_at(bytes, at + 32)?),
+                entry_size: u64::from(u32_at(bytes, at + 36)?),
+            },
+        })
+    };
     if section_count == 0 {
-        section_count = u64_at(bytes, header_at(0)? + 32)?;
+        section_count = read_section(header_at(0)?)?.size;
     }
     if names_index == u32::from(SHN_XINDEX) {
-        names_index = u32_at(bytes, header_at(0)? + 40)?;
+        names_index = read_section(header_at(0)?)?.link;
     }
     ensure!(
         (1..=MAX_SECTIONS as u64).contains(&section_count),
@@ -395,18 +551,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
     );
     let mut sections = Vec::with_capacity(section_count as usize);
     for index in 0..section_count {
-        let at = header_at(index)?;
-        let section = Section {
-            name: u32_at(bytes, at)?.to_string(),
-            kind: u32_at(bytes, at + 4)?,
-            flags: u64_at(bytes, at + 8)?,
-            offset: u64_at(bytes, at + 24)?,
-            size: u64_at(bytes, at + 32)?,
-            link: u32_at(bytes, at + 40)?,
-            info: u32_at(bytes, at + 44)?,
-            align: u64_at(bytes, at + 48)?,
-            entry_size: u64_at(bytes, at + 56)?,
-        };
+        let section = read_section(header_at(index)?)?;
         if section.kind != SHT_NOBITS && section.kind != 0 {
             section_bytes(bytes, &section)?;
         }
@@ -473,13 +618,14 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
     let mut symbols: Vec<Symbol> = Vec::new();
     if let Some(symtab_index) = symtab_index {
         let table = &sections[symtab_index];
+        let row_bytes = class.symbol_bytes();
         ensure!(
-            table.entry_size == 24 || table.entry_size == 0,
+            table.entry_size == row_bytes as u64 || table.entry_size == 0,
             "symbol table entry size is {}",
             table.entry_size
         );
         let raw = section_bytes(bytes, table)?;
-        let count = raw.len() / 24;
+        let count = raw.len() / row_bytes;
         ensure!(count <= MAX_SYMBOLS, "symbol table has {count} rows");
         let strings = sections
             .get(table.link as usize)
@@ -498,8 +644,26 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         let name_budget = name_budget(bytes.len());
         let mut name_bytes = 0u64;
         for index in 0..count {
-            let row = &raw[index * 24..index * 24 + 24];
-            let mut shndx = u32::from(u16::from_le_bytes([row[6], row[7]]));
+            let row = &raw[index * row_bytes..(index + 1) * row_bytes];
+            // ELF64: name, info, other, shndx, value, size. ELF32: name,
+            // value, size, info, other, shndx.
+            let (info, other, shndx_at, value, size) = match class {
+                ElfClass::Elf64 => (
+                    row[4],
+                    row[5],
+                    6,
+                    u64::from_le_bytes(row[8..16].try_into()?),
+                    u64::from_le_bytes(row[16..24].try_into()?),
+                ),
+                ElfClass::Elf32 => (
+                    row[12],
+                    row[13],
+                    14,
+                    u64::from(u32::from_le_bytes(row[4..8].try_into()?)),
+                    u64::from(u32::from_le_bytes(row[8..12].try_into()?)),
+                ),
+            };
+            let mut shndx = u32::from(u16::from_le_bytes([row[shndx_at], row[shndx_at + 1]]));
             if shndx == u32::from(SHN_XINDEX) {
                 shndx = extended
                     .and_then(|table| u32_at(table, index * 4).ok())
@@ -514,11 +678,11 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
             );
             symbols.push(Symbol {
                 name,
-                info: row[4],
-                other: row[5],
+                info,
+                other,
                 shndx,
-                value: u64::from_le_bytes(row[8..16].try_into()?),
-                size: u64::from_le_bytes(row[16..24].try_into()?),
+                value,
+                size,
             });
         }
     } else {
@@ -542,7 +706,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
             continue;
         }
         let rela = section.kind == SHT_RELA;
-        let width = if rela { 24 } else { 16 };
+        let width = class.relocation_bytes(rela) as u64;
         let rows = (section.size / width) as usize;
         let target = section.info as usize;
         if !laid_out.contains(&target) || sections.get(target).is_none_or(|s| s.size == 0) {
@@ -580,22 +744,55 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
             rela,
         });
     }
+    // (offset, symbol, type, addend). A REL row's addend is implicit: it is
+    // read from the object's bytes at the site (Arm REL tables).
     let row_of = |table: &Table, row: usize| -> Result<(u64, u32, u32, i64)> {
-        let width = if table.rela { 24 } else { 16 };
-        let at = table.offset + row * width;
-        let offset = u64_at(bytes, at)?;
-        let info = u64_at(bytes, at + 8)?;
-        let addend = if table.rela {
-            u64_at(bytes, at + 16)? as i64
-        } else {
-            0
+        let at = table.offset + row * class.relocation_bytes(table.rela);
+        let (offset, symbol, kind, explicit) = match class {
+            ElfClass::Elf64 => {
+                let info = u64_at(bytes, at + 8)?;
+                let addend = if table.rela {
+                    Some(u64_at(bytes, at + 16)? as i64)
+                } else {
+                    None
+                };
+                (u64_at(bytes, at)?, (info >> 32) as u32, info as u32, addend)
+            }
+            ElfClass::Elf32 => {
+                let info = u32_at(bytes, at + 4)?;
+                let addend = if table.rela {
+                    Some(i64::from(u32_at(bytes, at + 8)? as i32))
+                } else {
+                    None
+                };
+                (
+                    u64::from(u32_at(bytes, at)?),
+                    info >> 8,
+                    info & 0xff,
+                    addend,
+                )
+            }
         };
-        Ok((offset, (info >> 32) as u32, info as u32, addend))
+        let addend = match explicit {
+            Some(addend) => addend,
+            None if arm => {
+                let target = &sections[table.target];
+                let stored = (target.kind != SHT_NOBITS && offset.saturating_add(4) <= target.size)
+                    .then(|| u32_at(bytes, (target.offset + offset) as usize).ok())
+                    .flatten();
+                stored.map_or(0, |word| arm_implicit_addend(kind, word))
+            }
+            None => 0,
+        };
+        Ok((offset, symbol, kind, addend))
     };
 
     // Undefined symbols and symbols referenced through the GOT.
+    // Arm kernel modules have no GOT: its relocation types are not applied.
     let got_types: &[u32] = if x86 {
         &[3, 9, 41, 42]
+    } else if arm {
+        &[]
     } else {
         &[309, 311, 312]
     };
@@ -647,6 +844,9 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
                         .and_then(|at| at.checked_add(target.offset))
                         .and_then(|at| bytes.get(at as usize));
                     kind == 4 || (kind == 2 && code_section && matches!(opcode, Some(0xe8 | 0xe9)))
+                } else if arm {
+                    // R_ARM_PC24, R_ARM_CALL, R_ARM_JUMP24.
+                    matches!(kind, 1 | 28 | 29)
                 } else {
                     matches!(kind, 282 | 283)
                 };
@@ -716,11 +916,12 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         }
     }
     let stub_bytes: u64 = if x86 { 8 } else { 16 };
+    let slot_bytes = class.word_bytes() as u64;
     let stub_start = align_up(code_end, PAGE)? + PAGE;
     let stub_end = stub_start + stub_bytes * stub_index.len() as u64;
     let got_start = align_up(stub_end, PAGE)?;
     let slot_count = extern_names.len() + got_symbols.len();
-    let got_end = got_start + 8 * slot_count as u64;
+    let got_end = got_start + slot_bytes * slot_count as u64;
     // Reserved whether or not a branch needs it, so that addresses do not
     // depend on which relocations apply.
     let marker_start = align_up(got_end, PAGE)?;
@@ -779,12 +980,16 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
     }
     cursor = common_end;
     let dynamic_start = align_up(cursor, PAGE)?;
+    ensure!(
+        class == ElfClass::Elf64 || dynamic_start + PAGE < 1 << 32,
+        "laid-out sections exceed the 32-bit address space"
+    );
     let stub_of = |id: usize| match stub_index.get(&id) {
         Some(&index) => stub_start + stub_bytes * index as u64,
         None => data_cell[&id].0,
     };
-    let slot_of_extern = |id: usize| got_start + 8 * id as u64;
-    let slot_of_got = |id: usize| got_start + 8 * (extern_names.len() + id) as u64;
+    let slot_of_extern = |id: usize| got_start + slot_bytes * id as u64;
+    let slot_of_got = |id: usize| got_start + slot_bytes * (extern_names.len() + id) as u64;
 
     // Symbol values.
     let section_address = |shndx: u32| addresses.get(&(shndx as usize)).copied();
@@ -840,7 +1045,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         ordered.len(),
         bytes.len()
     );
-    let mut out = bytes[..64].to_vec();
+    let mut out = bytes[..header_bytes].to_vec();
     let mut new_offsets: HashMap<usize, u64> = HashMap::new();
     // (first address, file offset, mapped bytes, memory bytes, flags)
     let mut regions: Vec<(u64, u64, u64, u64, u32)> = Vec::new();
@@ -903,7 +1108,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
             let code = sections[table.target].flags & SHF_EXECINSTR != 0;
             for row in 0..table.rows {
                 let (offset, symbol, kind, addend) = row_of(table, row)?;
-                let none = if x86 {
+                let none = if x86 || arm {
                     kind == 0
                 } else {
                     kind == 0 || kind == 256
@@ -916,7 +1121,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
                     if nobits {
                         break 'apply Some(format!("type {kind} at {}: zero-fill section", site()));
                     }
-                    if !table.rela {
+                    if !table.rela && !arm {
                         break 'apply Some(format!(
                             "type {kind} at {}: REL (implicit addend) table",
                             site()
@@ -944,6 +1149,8 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
                     };
                     let width = if x86 {
                         x86_width(kind)
+                    } else if arm {
+                        arm_width(kind)
                     } else {
                         aarch64_width(kind)
                     };
@@ -960,6 +1167,8 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
                     let field = &mut out[at..at + width as usize];
                     let result = if x86 {
                         apply_x86(kind, &context, field)
+                    } else if arm {
+                        apply_arm(kind, &context, field)
                     } else {
                         apply_aarch64(kind, &context, field)
                     };
@@ -975,7 +1184,12 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
                 unapplied.record(|| text);
                 if code && !nobits {
                     let section = &out[file_offset as usize..(file_offset + size) as usize];
-                    if let Some(field) = branch_field(section, offset, x86) {
+                    let field = if arm {
+                        arm_branch_field(section, offset)
+                    } else {
+                        branch_field(section, offset, x86)
+                    };
+                    if let Some(field) = field {
                         unresolved.push((
                             file_offset as usize + offset as usize,
                             base.wrapping_add(offset),
@@ -1005,11 +1219,12 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
     }
 
     // Extern and GOT slot contents.
-    let mut got = vec![0u8; 8 * slot_count];
+    let slot_width = slot_bytes as usize;
+    let mut got = vec![0u8; slot_width * slot_count];
     for (id, &symbol) in got_symbols.iter().enumerate() {
         let value = symbol_address(symbol).unwrap_or(0);
-        let at = 8 * (extern_names.len() + id);
-        got[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        let at = slot_width * (extern_names.len() + id);
+        got[at..at + slot_width].copy_from_slice(&value.to_le_bytes()[..slot_width]);
     }
     let mut stubs = Vec::with_capacity((stub_bytes as usize) * stub_index.len());
     for id in 0..extern_names.len() {
@@ -1033,6 +1248,12 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
             stubs.extend_from_slice(&[0xff, 0x25]);
             stubs.extend_from_slice(&(displacement as i32).to_le_bytes());
             stubs.extend_from_slice(&[0x66, 0x90]);
+        } else if arm {
+            // ldr ip, [pc, #4]; ldr pc, [ip]; udf; .word slot. The slot
+            // address is a literal after the trap, which ends the stub.
+            for word in [0xe59f_c004u32, 0xe59c_f000, ARM_TRAP, slot as u32] {
+                stubs.extend_from_slice(&word.to_le_bytes());
+            }
         } else {
             let pages = ((slot & !0xfff) as i64 - (here & !0xfff) as i64) >> 12;
             let adrp = 0x9000_0010u32
@@ -1045,7 +1266,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         }
     }
 
-    let mut writer = ElfWriter::new(out);
+    let mut writer = ElfWriter::with_class(out, class);
     // Section header 0 is null; the laid-out sections follow in layout order.
     let mut new_index: HashMap<usize, u32> = HashMap::new();
     for laid in &report.sections {
@@ -1129,7 +1350,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         );
     }
     if slot_count != 0 {
-        let offset = writer.append(&got, 8);
+        let offset = writer.append(&got, slot_width);
         writer.section(SectionHeader {
             name: ".got".to_owned(),
             kind: 1,
@@ -1139,13 +1360,17 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
             size: got.len() as u64,
             link: 0,
             info: 0,
-            align: 8,
-            entry_size: 8,
+            align: slot_bytes,
+            entry_size: slot_bytes,
         });
         writer.load(offset, got_start, got.len() as u64, got.len() as u64, 6);
     }
     let marker_section = marker.map(|address| {
-        let bytes = marker_bytes(x86);
+        let bytes = if arm {
+            ARM_TRAP.to_le_bytes().repeat(MARKER_BYTES / 4)
+        } else {
+            marker_bytes(x86)
+        };
         let index = writer.next_index();
         let offset = writer.append(&bytes, 16);
         writer.section(SectionHeader {
@@ -1163,7 +1388,9 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         writer.load(offset, address, bytes.len() as u64, bytes.len() as u64, 5);
         (index, address)
     });
-    if !extern_names.is_empty() {
+    // The image reader names import slots of ELF64 images only; an Arm
+    // image's externs are named by their stub and data-cell symbols.
+    if !extern_names.is_empty() && class == ElfClass::Elf64 {
         // .dynsym, .dynstr, .rela.dyn and .dynamic in one read-only region.
         let mut dynstr = vec![0u8];
         let mut dynsym = vec![0u8; 24];
@@ -1280,6 +1507,12 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
 
     // The symbol table at linked addresses: locals first, as ELF requires.
     let mut strtab = vec![0u8];
+    let mut name = |text: &str| {
+        let offset = strtab.len() as u32;
+        strtab.extend_from_slice(text.as_bytes());
+        strtab.push(0);
+        offset
+    };
     let mut locals = Vec::new();
     let mut globals = Vec::new();
     let mut moved = 0usize;
@@ -1305,22 +1538,20 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
                 (section as u16, address)
             }
         };
-        let name_offset = strtab.len() as u32;
-        strtab.extend_from_slice(symbol.name.as_bytes());
-        strtab.push(0);
-        let mut row = Vec::with_capacity(24);
-        row.extend_from_slice(&name_offset.to_le_bytes());
         // TLS symbol values are offsets in a TLS block, not addresses.
         let kind = if symbol.kind() == STT_TLS {
             STT_OBJECT
         } else {
             symbol.kind()
         };
-        row.push((symbol.binding() << 4) | kind);
-        row.push(symbol.other);
-        row.extend_from_slice(&shndx.to_le_bytes());
-        row.extend_from_slice(&value.to_le_bytes());
-        row.extend_from_slice(&symbol.size.to_le_bytes());
+        let row = class.symbol_row(
+            name(&symbol.name),
+            (symbol.binding() << 4) | kind,
+            symbol.other,
+            shndx,
+            value,
+            symbol.size,
+        );
         if symbol.binding() == STB_LOCAL {
             locals.push(row);
         } else {
@@ -1335,33 +1566,37 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
             Some(&(_, size)) => (extern_data_index, STT_OBJECT, size),
         };
         let Some(section) = section else { continue };
-        let name_offset = strtab.len() as u32;
-        strtab.extend_from_slice(row.name.as_bytes());
-        strtab.push(0);
-        let mut entry = Vec::with_capacity(24);
-        entry.extend_from_slice(&name_offset.to_le_bytes());
-        entry.push((1 << 4) | kind);
-        entry.push(0);
-        entry.extend_from_slice(&(section as u16).to_le_bytes());
-        entry.extend_from_slice(&row.stub.to_le_bytes());
-        entry.extend_from_slice(&size.to_le_bytes());
-        globals.push(entry);
+        globals.push(class.symbol_row(
+            name(&row.name),
+            (1 << 4) | kind,
+            0,
+            section as u16,
+            row.stub,
+            size,
+        ));
+        // Arm mapping symbols: each stub is code with its slot address as a
+        // literal in its last word.
+        if arm && kind == STT_FUNC {
+            for (mapping, address) in [("$a", row.stub), ("$d", row.stub + 12)] {
+                locals.push(class.symbol_row(name(mapping), 0, 0, section as u16, address, 0));
+            }
+        }
     }
     if let Some((section, address)) = marker_section {
-        let name_offset = strtab.len() as u32;
-        strtab.extend_from_slice(UNRESOLVED_MARKER.as_bytes());
-        strtab.push(0);
-        let mut entry = Vec::with_capacity(24);
-        entry.extend_from_slice(&name_offset.to_le_bytes());
-        entry.push((1 << 4) | STT_FUNC);
-        entry.push(0);
-        entry.extend_from_slice(&(section as u16).to_le_bytes());
-        entry.extend_from_slice(&address.to_le_bytes());
-        entry.extend_from_slice(&(MARKER_BYTES as u64).to_le_bytes());
-        globals.push(entry);
+        globals.push(class.symbol_row(
+            name(UNRESOLVED_MARKER),
+            (1 << 4) | STT_FUNC,
+            0,
+            section as u16,
+            address,
+            MARKER_BYTES as u64,
+        ));
+        if arm {
+            locals.push(class.symbol_row(name("$a"), 0, 0, section as u16, address, 0));
+        }
     }
     let first_global = 1 + locals.len() as u32;
-    let mut symtab = vec![0u8; 24];
+    let mut symtab = vec![0u8; class.symbol_bytes()];
     for row in locals.into_iter().chain(globals) {
         symtab.extend_from_slice(&row);
     }
@@ -1369,7 +1604,7 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         .iter()
         .filter(|symbol| symbol.kind() == STT_FUNC && symbol.shndx != u32::from(SHN_UNDEF))
         .count();
-    let symtab_offset = writer.append(&symtab, 8);
+    let symtab_offset = writer.append(&symtab, class.word_bytes());
     let strtab_index = writer.next_index() + 1;
     writer.section(SectionHeader {
         name: ".symtab".to_owned(),
@@ -1380,8 +1615,8 @@ pub fn layout(bytes: &[u8], source_sha256: &str) -> Result<ObjectLayout> {
         size: symtab.len() as u64,
         link: strtab_index,
         info: first_global,
-        align: 8,
-        entry_size: 24,
+        align: class.word_bytes() as u64,
+        entry_size: class.symbol_bytes() as u64,
     });
     let strtab_offset = writer.append(&strtab, 1);
     writer.section(SectionHeader {
@@ -1540,6 +1775,8 @@ pub(crate) enum BranchField {
     Imm19,
     /// AArch64 `tbz`/`tbnz` imm14.
     Imm14,
+    /// A32 `b`/`bl` imm24 (the whole instruction word is the site).
+    ArmImm24,
 }
 
 /// Whether the relocation site at `offset` of a code section's bytes is the
@@ -1602,6 +1839,13 @@ impl BranchField {
                 field.copy_from_slice(&0xd420_0020u32.to_le_bytes());
                 true
             }
+            Self::ArmImm24 => {
+                let Some(field) = code.get_mut(at..at + 4) else {
+                    return false;
+                };
+                field.copy_from_slice(&ARM_TRAP.to_le_bytes());
+                true
+            }
         }
     }
 
@@ -1615,6 +1859,15 @@ impl BranchField {
                     return false;
                 };
                 field.copy_from_slice(&displacement.to_le_bytes());
+                true
+            }
+            Self::ArmImm24 => {
+                // PC reads as the branch's address plus 8.
+                let distance = distance.wrapping_sub(8);
+                if distance % 4 != 0 || !fits_signed(distance, 26) {
+                    return false;
+                }
+                patch(field, 0x00ff_ffff, (distance >> 2) as u32);
                 true
             }
             Self::Imm26 | Self::Imm19 | Self::Imm14 => {
@@ -1731,6 +1984,88 @@ fn apply_x86(kind: u32, c: &Formula, field: &mut [u8]) -> Result<(), String> {
         33 => unsigned(c.z.wrapping_add_signed(c.a), 64, field),
         _ => Err("unsupported type".to_owned()),
     }
+}
+
+/// A permanently undefined A32 instruction (`udf #0`, in the undefined space
+/// of ARMv5 and later): the Arm marker, stub end and trap.
+const ARM_TRAP: u32 = 0xe7f0_00f0;
+
+/// The addend an Arm REL row leaves in the instruction or data word at its
+/// site (ELF for the Arm Architecture, 5.6.1.1 "Addends and PC-bias").
+fn arm_implicit_addend(kind: u32, word: u32) -> i64 {
+    match kind {
+        // R_ARM_ABS32, R_ARM_REL32, R_ARM_TARGET1: the 32-bit word.
+        2 | 3 | 38 => i64::from(word as i32),
+        // R_ARM_PC24, R_ARM_CALL, R_ARM_JUMP24: imm24 << 2, sign-extended.
+        1 | 28 | 29 => i64::from(((word << 8) as i32) >> 6),
+        // R_ARM_PREL31: the low 31 bits, sign-extended.
+        42 => i64::from(((word << 1) as i32) >> 1),
+        // R_ARM_MOVW_ABS_NC, R_ARM_MOVT_ABS: imm4:imm12, sign-extended.
+        43 | 44 => i64::from((((word >> 4) & 0xf000) | (word & 0xfff)) as u16 as i16),
+        _ => 0,
+    }
+}
+
+fn arm_width(kind: u32) -> Option<u64> {
+    matches!(kind, 1 | 2 | 3 | 28 | 29 | 38 | 40 | 42 | 43 | 44).then_some(4)
+}
+
+/// The Arm relocation formulas a Linux kernel module uses (ELF for the Arm
+/// Architecture, table 5-6), for A32 code: T, the Thumb bit of the target,
+/// is 0, so no call is turned into BLX.
+fn apply_arm(kind: u32, c: &Formula, field: &mut [u8]) -> Result<(), String> {
+    let branch = |field: &mut [u8], value: i64| {
+        if value % 4 != 0 {
+            return Err(format!("value 0x{value:x} is not 4-byte aligned"));
+        }
+        if !fits_signed(value, 26) {
+            return Err(format!("value 0x{value:x} is out of branch range"));
+        }
+        patch(field, 0x00ff_ffff, (value >> 2) as u32);
+        Ok(())
+    };
+    let immediate16 = |field: &mut [u8], value: u32| {
+        patch(
+            field,
+            0x000f_0fff,
+            ((value & 0xf000) << 4) | (value & 0xfff),
+        );
+    };
+    match kind {
+        // R_ARM_ABS32, R_ARM_TARGET1 (absolute on Linux): S + A
+        2 | 38 => write_le(field, u64::from(c.sa() as u32)),
+        // R_ARM_REL32: S + A - P
+        3 => write_le(field, u64::from(c.sap() as u32)),
+        // R_ARM_PC24, R_ARM_CALL, R_ARM_JUMP24: S + A - P into imm24
+        1 | 28 | 29 => branch(field, c.sap())?,
+        // R_ARM_V4BX marks a `bx` for ARMv4; the instruction is kept.
+        40 => {}
+        // R_ARM_PREL31: S + A - P into the low 31 bits
+        42 => {
+            let value = c.sap();
+            if !fits_signed(value, 31) {
+                return Err(format!("value 0x{value:x} does not fit 31 signed bits"));
+            }
+            patch(field, 0x7fff_ffff, value as u32);
+        }
+        // R_ARM_MOVW_ABS_NC: S + A, low half
+        43 => immediate16(field, c.sa() as u32 & 0xffff),
+        // R_ARM_MOVT_ABS: S + A, high half
+        44 => immediate16(field, (c.sa() as u32) >> 16),
+        _ => return Err("unsupported type".to_owned()),
+    }
+    Ok(())
+}
+
+/// Whether the relocation site at `offset` of an Arm code section is the
+/// imm24 of a `b`/`bl` (any condition but the unconditional space).
+fn arm_branch_field(section: &[u8], offset: u64) -> Option<BranchField> {
+    let offset = usize::try_from(offset).ok()?;
+    if offset % 4 != 0 || offset.checked_add(4)? > section.len() {
+        return None;
+    }
+    let word = u32::from_le_bytes(section[offset..offset + 4].try_into().ok()?);
+    (word >> 28 != 0xf && word & 0x0e00_0000 == 0x0a00_0000).then_some(BranchField::ArmImm24)
 }
 
 fn aarch64_width(kind: u32) -> Option<u64> {
@@ -1903,15 +2238,18 @@ pub(crate) struct SectionHeader {
 /// copy of an object and rewrites its ELF header as a linked image.
 pub(crate) struct ElfWriter {
     bytes: Vec<u8>,
+    class: ElfClass,
     sections: Vec<SectionHeader>,
     /// (type, flags, offset, address, file size, memory size)
     programs: Vec<(u32, u32, u64, u64, u64, u64)>,
 }
 
 impl ElfWriter {
-    pub fn new(bytes: Vec<u8>) -> Self {
+    /// A writer of an image of `class` whose ELF header starts `bytes`.
+    pub(crate) fn with_class(bytes: Vec<u8>, class: ElfClass) -> Self {
         Self {
             bytes,
+            class,
             sections: vec![SectionHeader {
                 name: String::new(),
                 kind: 0,
@@ -2000,44 +2338,69 @@ impl ElfWriter {
             self.programs.len() <= 4096,
             "derived image needs too many program headers"
         );
-        let mut table = Vec::with_capacity(self.sections.len() * 64);
+        let class = self.class;
+        let mut table = Vec::with_capacity(self.sections.len() * class.section_header_bytes());
         for (section, name) in self.sections.iter().zip(&name_offsets) {
             table.extend_from_slice(&name.to_le_bytes());
             table.extend_from_slice(&section.kind.to_le_bytes());
-            table.extend_from_slice(&section.flags.to_le_bytes());
-            table.extend_from_slice(&section.address.to_le_bytes());
-            table.extend_from_slice(&section.offset.to_le_bytes());
-            table.extend_from_slice(&section.size.to_le_bytes());
+            class.push_word(&mut table, section.flags);
+            class.push_word(&mut table, section.address);
+            class.push_word(&mut table, section.offset);
+            class.push_word(&mut table, section.size);
             table.extend_from_slice(&section.link.to_le_bytes());
             table.extend_from_slice(&section.info.to_le_bytes());
-            table.extend_from_slice(&section.align.to_le_bytes());
-            table.extend_from_slice(&section.entry_size.to_le_bytes());
+            class.push_word(&mut table, section.align);
+            class.push_word(&mut table, section.entry_size);
         }
-        let section_offset = self.append(&table, 8);
-        let mut programs = Vec::with_capacity(self.programs.len() * 56);
+        let section_offset = self.append(&table, class.word_bytes());
+        let mut programs = Vec::with_capacity(self.programs.len() * class.program_header_bytes());
         for &(kind, flags, offset, address, file_size, memory_size) in &self.programs {
             programs.extend_from_slice(&kind.to_le_bytes());
-            programs.extend_from_slice(&flags.to_le_bytes());
-            programs.extend_from_slice(&offset.to_le_bytes());
-            programs.extend_from_slice(&address.to_le_bytes());
-            programs.extend_from_slice(&address.to_le_bytes());
-            programs.extend_from_slice(&file_size.to_le_bytes());
-            programs.extend_from_slice(&memory_size.to_le_bytes());
-            programs.extend_from_slice(&1u64.to_le_bytes());
+            // ELF64 puts the flags second, ELF32 seventh.
+            if class == ElfClass::Elf64 {
+                programs.extend_from_slice(&flags.to_le_bytes());
+            }
+            for value in [offset, address, address, file_size, memory_size] {
+                class.push_word(&mut programs, value);
+            }
+            if class == ElfClass::Elf32 {
+                programs.extend_from_slice(&flags.to_le_bytes());
+            }
+            class.push_word(&mut programs, 1);
         }
-        let program_offset = self.append(&programs, 8);
+        let program_offset = self.append(&programs, class.word_bytes());
         // ELF header: ET_EXEC, no entry, the new tables.
         let header = &mut self.bytes;
         header[16..18].copy_from_slice(&2u16.to_le_bytes());
-        header[24..32].copy_from_slice(&0u64.to_le_bytes());
-        header[32..40].copy_from_slice(&program_offset.to_le_bytes());
-        header[40..48].copy_from_slice(&section_offset.to_le_bytes());
-        header[52..54].copy_from_slice(&64u16.to_le_bytes());
-        header[54..56].copy_from_slice(&56u16.to_le_bytes());
-        header[56..58].copy_from_slice(&(self.programs.len() as u16).to_le_bytes());
-        header[58..60].copy_from_slice(&64u16.to_le_bytes());
-        header[60..62].copy_from_slice(&(self.sections.len() as u16).to_le_bytes());
-        header[62..64].copy_from_slice(&((self.sections.len() - 1) as u16).to_le_bytes());
+        // Offset of e_ehsize; the header sizes and counts follow it.
+        let sizes = match class {
+            ElfClass::Elf64 => {
+                header[24..32].copy_from_slice(&0u64.to_le_bytes());
+                header[32..40].copy_from_slice(&program_offset.to_le_bytes());
+                header[40..48].copy_from_slice(&section_offset.to_le_bytes());
+                52
+            }
+            ElfClass::Elf32 => {
+                ensure!(
+                    section_offset >> 32 == 0 && program_offset >> 32 == 0,
+                    "derived ELF32 image exceeds 4 GiB"
+                );
+                header[24..28].copy_from_slice(&0u32.to_le_bytes());
+                header[28..32].copy_from_slice(&(program_offset as u32).to_le_bytes());
+                header[32..36].copy_from_slice(&(section_offset as u32).to_le_bytes());
+                40
+            }
+        };
+        for (at, value) in [
+            (sizes, class.header_bytes() as u16),
+            (sizes + 2, class.program_header_bytes() as u16),
+            (sizes + 4, self.programs.len() as u16),
+            (sizes + 6, class.section_header_bytes() as u16),
+            (sizes + 8, self.sections.len() as u16),
+            (sizes + 10, (self.sections.len() - 1) as u16),
+        ] {
+            header[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
         Ok(append_trailer(self.bytes, report))
     }
 }
@@ -2120,6 +2483,92 @@ mod tests {
         let mut field = 0x9400_0000u32.to_le_bytes();
         assert!(!BranchField::Imm26.point(&mut field, 0x10000, 0x10000 + (128 << 20)));
         assert!(BranchField::Imm26.point(&mut field, 0x10000, 0x10000 + (128 << 20) - 4));
+    }
+
+    fn formula(s: u64, a: i64, p: u64) -> Formula {
+        Formula {
+            s,
+            a,
+            p,
+            z: 0,
+            g: None,
+            got: 0,
+        }
+    }
+
+    fn arm_applied(kind: u32, stored: u32, s: u64, p: u64) -> Result<u32, String> {
+        let mut field = stored.to_le_bytes();
+        let a = arm_implicit_addend(kind, stored);
+        apply_arm(kind, &formula(s, a, p), &mut field)?;
+        Ok(u32::from_le_bytes(field))
+    }
+
+    /// Arm REL addends and formulas (ELF for the Arm Architecture, 5.6.1.1
+    /// and table 5-6), worked out by hand.
+    #[test]
+    fn arm_relocations_follow_the_abi_formulas() {
+        // bl with imm24 -2 (addend -8) to 0x12000 from 0x10000.
+        assert_eq!(arm_implicit_addend(28, 0xebff_fffe), -8);
+        assert_eq!(
+            arm_applied(28, 0xebff_fffe, 0x12000, 0x10000),
+            Ok(0xeb00_07fe)
+        );
+        assert_eq!(
+            arm_applied(29, 0x0aff_fffe, 0x10000, 0x12000),
+            Ok(0x0aff_f7fe)
+        );
+        assert_eq!(
+            arm_applied(1, 0xebff_fffe, 0x12000, 0x10000),
+            Ok(0xeb00_07fe)
+        );
+        // ABS32 and TARGET1 add the stored word; REL32 subtracts P.
+        assert_eq!(arm_applied(2, 8, 0x15000, 0x10020), Ok(0x15008));
+        assert_eq!(arm_applied(38, 4, 0x16000, 0), Ok(0x16004));
+        assert_eq!(arm_applied(3, 8, 0x15000, 0x10024), Ok(0x4fe4));
+        assert_eq!(arm_applied(2, 0xffff_fffc, 0x16000, 0), Ok(0x15ffc));
+        // PREL31 keeps bit 31.
+        assert_eq!(
+            arm_applied(42, 0x8000_0010, 0x10000, 0x1002c),
+            Ok(0xffff_ffe4)
+        );
+        // MOVW/MOVT: imm4:imm12 addend 0x1234, value 0x17234.
+        assert_eq!(arm_implicit_addend(43, 0xe301_0234), 0x1234);
+        assert_eq!(arm_applied(43, 0xe301_0234, 0x16000, 0), Ok(0xe307_0234));
+        assert_eq!(arm_applied(44, 0xe341_0234, 0x16000, 0), Ok(0xe340_0001));
+        // MOVW addend sign-extends: 0xfffe is -2.
+        assert_eq!(arm_implicit_addend(43, 0xe30f_0ffe), -2);
+        // V4BX keeps the instruction.
+        assert_eq!(arm_applied(40, 0xe12f_ff1e, 0, 0x1000c), Ok(0xe12f_ff1e));
+        // Out of branch range (+-32 MiB) and misaligned: not applied.
+        assert!(arm_applied(28, 0xebff_fffe, 0x10000 + (32 << 20) + 8, 0x10000).is_err());
+        assert!(arm_applied(28, 0xebff_fffe, 0x10000 + (32 << 20) + 4, 0x10000).is_ok());
+        assert!(arm_applied(28, 0xebff_fffe, 0x12002, 0x10000).is_err());
+        assert!(arm_applied(42, 0, 1 << 31, 0).is_err());
+        assert_eq!(
+            arm_applied(10, 0xf7ff_fffe, 0, 0),
+            Err("unsupported type".to_owned())
+        );
+    }
+
+    /// An unresolved A32 branch is pointed at the marker when in reach and
+    /// otherwise replaced by the permanently undefined instruction.
+    #[test]
+    fn arm_unresolved_branches_point_or_trap() {
+        let code = 0x1b00_0000u32.to_le_bytes();
+        assert_eq!(arm_branch_field(&code, 0), Some(BranchField::ArmImm24));
+        // blx imm (cond 0xf), data, and misaligned sites are not branches.
+        assert_eq!(arm_branch_field(&0xfaff_fffeu32.to_le_bytes(), 0), None);
+        assert_eq!(arm_branch_field(&0xe12f_ff1eu32.to_le_bytes(), 0), None);
+        assert_eq!(arm_branch_field(&[0; 8], 2), None);
+        let mut field = 0xebff_fffeu32.to_le_bytes();
+        assert!(BranchField::ArmImm24.point(&mut field, 0x10000, 0x14000));
+        assert_eq!(u32::from_le_bytes(field), 0xeb00_0ffe);
+        let far = 0x10000 + 8 + (32 << 20);
+        assert!(!BranchField::ArmImm24.point(&mut field, 0x10000, far));
+        assert!(BranchField::ArmImm24.point(&mut field, 0x10000, far - 4));
+        let mut code = 0xebff_fffeu32.to_le_bytes().to_vec();
+        assert!(BranchField::ArmImm24.trap(&mut code, 0));
+        assert_eq!(code, ARM_TRAP.to_le_bytes());
     }
 
     /// A report with more section rows than the trailer holds keeps the

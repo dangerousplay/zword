@@ -24,8 +24,10 @@ done
 "${gcc55}ld" -r -o demo_platform-gcc55.ko demo_platform-gcc55.o demo_platform.mod-gcc55.o
 ld.lld -r -o demo_platform-clang.ko demo_platform-clang.o demo_platform.mod-clang.o
 rm -f demo_platform-gcc55.o demo_platform.mod-gcc55.o demo_platform-clang.o demo_platform.mod-clang.o
+# One site per relocation type; MOVW/MOVT need ARMv7, the layout does not.
+"${gcc55}gcc" -march=armv7-a -marm -c -o relocs-gcc55.o relocs.S
 
-for f in demo_platform-gcc55.ko demo_platform-clang.ko; do
+for f in demo_platform-gcc55.ko demo_platform-clang.ko relocs-gcc55.o; do
     # GNU tools: LLVM 23's armv5te decoder prints SMULL (e0c10392) as <unknown>.
     "${gcc55}readelf" -W -h -S -s -r "$f" > "$f.readelf.txt"
     "${gcc55}objdump" -d -r "$f" > "$f.objdump.txt"
