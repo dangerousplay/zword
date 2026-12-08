@@ -231,6 +231,10 @@ pub struct ArtifactInfo {
     /// How a relocatable object (ELF `ET_REL`, COFF object) is analyzed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relocatable: Option<RelocatableNote>,
+    /// The Linux kernel module metadata of a relocatable ELF object (`.ko`):
+    /// `.modinfo`, exports and init and exit functions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linux_module: Option<crate::linux_module::LinuxModule>,
     /// Set for a resource-only PE image (such as a `.mui` file): it has no
     /// code to analyse, and the message names the resources command.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -243,6 +247,15 @@ pub struct ArtifactInfo {
     /// The header fields of an NE, LE or LX executable, which is unsupported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_executable: Option<crate::pe_header::legacy::LegacyExecutable>,
+}
+
+/// The kernel module metadata of the relocatable ELF object at `path`, when
+/// it is one within the layout size limit.
+fn linux_module_of(path: &Path) -> Result<Option<crate::linux_module::LinuxModule>> {
+    if fs::metadata(path)?.len() > crate::elf_rel::MAX_OBJECT_BYTES {
+        return Ok(None);
+    }
+    Ok(crate::linux_module::read(&fs::read(path)?))
 }
 
 /// A relocatable object has no image layout until it is linked. `status`
@@ -1159,6 +1172,11 @@ pub fn inspect_page(path: &Path, offset: usize, limit: usize) -> Result<Artifact
         None
     };
     let relocatable = relocatable_note(path, kind)?;
+    let linux_module = if kind == ArtifactKind::Elf && relocatable.is_some() {
+        linux_module_of(path)?
+    } else {
+        None
+    };
     let legacy_executable = match kind {
         ArtifactKind::Ne | ArtifactKind::Le | ArtifactKind::Lx => {
             let mut file = File::open(path)?;
@@ -1227,6 +1245,7 @@ pub fn inspect_page(path: &Path, offset: usize, limit: usize) -> Result<Artifact
         clr,
         ar_archive,
         relocatable,
+        linux_module,
         resource_only: (kind == ArtifactKind::Pe
             && crate::pe_resources::code_presence(path)
                 == Some(crate::pe_resources::CodePresence::ResourceOnly))

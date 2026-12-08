@@ -180,6 +180,10 @@ pub struct SymbolPage {
     pub warnings: Vec<String>,
     /// Sources of names for this format that this tool does not read.
     pub not_read: &'static [&'static str],
+    /// The Linux kernel module metadata of a relocatable ELF object (`.ko`),
+    /// on the first page only: `.modinfo`, exports, init and exit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linux_module: Option<crate::linux_module::LinuxModule>,
 }
 
 #[derive(Debug, Serialize)]
@@ -705,6 +709,7 @@ fn page_from_source_bounded(
         keep_bytes,
     };
     let mut address_kind = "virtual_address";
+    let mut relocatable_elf = false;
     let not_read: &'static [&'static str] = match &layout.details {
         Details::Pe => {
             return Ok(unsupported(
@@ -715,6 +720,7 @@ fn page_from_source_bounded(
         }
         Details::Elf(elf) => {
             if elf.relocatable {
+                relocatable_elf = true;
                 address_kind = "section_offset";
                 reader.warnings.push(
                     "Symbol address values in a relocatable object are offsets into the \
@@ -745,6 +751,14 @@ fn page_from_source_bounded(
     ensure!(offset <= total, "symbol offset exceeds total {total}");
     let next = offset + reader.rows.len();
     reader.warnings.truncate(32);
+    let linux_module =
+        if relocatable_elf && offset == 0 && reader.source.size <= crate::elf_rel::MAX_OBJECT_BYTES
+        {
+            let size = reader.source.size as usize;
+            crate::linux_module::read(&reader.source.read(0, size)?)
+        } else {
+            None
+        };
     Ok(SymbolOutcome::Page(Box::new(SymbolPage {
         status: if reader.partial {
             SymbolStatus::Partial
@@ -767,6 +781,7 @@ fn page_from_source_bounded(
         symbols: reader.rows,
         warnings: reader.warnings,
         not_read,
+        linux_module,
     })))
 }
 

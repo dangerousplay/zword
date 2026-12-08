@@ -129,6 +129,7 @@ pub mod kernelcache;
 mod leb128;
 mod libid;
 mod line_codec;
+pub mod linux_module;
 pub mod lookup;
 pub mod lzbitmap;
 pub mod lzvn;

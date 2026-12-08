@@ -870,6 +870,7 @@ fn damaged_objects_never_panic() {
             if let Ok(layout) = result {
                 assert!(layout.bytes.len() < 64 << 20, "{name}: unbounded output");
             }
+            let _ = zword::linux_module::read(bytes);
         };
         for length in (0..original.len()).step_by(7) {
             lay(&original[..length]);
@@ -1154,7 +1155,10 @@ fn layout_trailers_are_checked_and_bounded() {
 /// Real Linux kernel modules (read-only, from /lib/modules in WSL or
 /// ZWORD_KO_DIR): each lays out with every relocation of its code applied
 /// and keeps every STT_FUNC symbol that `readelf -Ws` lists in a code
-/// section. Run with `cargo test --test relocatable_objects -- --ignored`.
+/// section; its module metadata lists one export per `__ksymtab_NAME`
+/// symbol and the `.modinfo` strings `objcopy` extracts (set OBJCOPY to an
+/// objcopy that reads the modules' architecture). Run with
+/// `cargo test --test relocatable_objects -- --ignored`.
 #[test]
 #[ignore]
 fn real_kernel_modules_lay_out() {
@@ -1204,6 +1208,52 @@ fn real_kernel_modules_lay_out() {
             "{}: {:?}",
             path.display(),
             layout.report.unapplied_examples
+        );
+        // Module metadata: one export per `__ksymtab_NAME` symbol, and the
+        // `.modinfo` strings readelf dumps, in order.
+        let module = zword::linux_module::read(&bytes)
+            .unwrap_or_else(|| panic!("{}: no module metadata", path.display()));
+        let mut exported: Vec<&str> = text
+            .lines()
+            .filter_map(|line| {
+                // OBJECT symbols (4.x), size-0 NOTYPE symbols (5.x and later).
+                let fields: Vec<_> = line.split_whitespace().collect();
+                (fields.len() >= 8 && matches!(fields[3], "OBJECT" | "NOTYPE")).then(|| fields[7])
+            })
+            .filter_map(|name| name.strip_prefix("__ksymtab_"))
+            .collect();
+        exported.sort_unstable();
+        let mut names: Vec<&str> = module.exports.iter().map(|e| e.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, exported, "{}", path.display());
+        // The raw .modinfo bytes from objcopy (readelf -p cuts strings at
+        // embedded newlines), NUL-separated.
+        let raw = std::env::temp_dir().join(format!("zword-modinfo-{}", std::process::id()));
+        let objcopy = std::env::var("OBJCOPY").unwrap_or_else(|_| "objcopy".to_owned());
+        let copied = Command::new(objcopy)
+            .args(["-O", "binary", "--only-section=.modinfo"])
+            .arg(path)
+            .arg(&raw)
+            .status()
+            .expect("objcopy");
+        assert!(copied.success(), "{}", path.display());
+        let raw_bytes = std::fs::read(&raw).unwrap();
+        let _ = std::fs::remove_file(&raw);
+        let strings: Vec<String> = raw_bytes
+            .split(|&byte| byte == 0)
+            .filter(|text| !text.is_empty())
+            .map(|text| String::from_utf8_lossy(text).into_owned())
+            .collect();
+        let fields: Vec<String> = module
+            .modinfo
+            .iter()
+            .map(|field| format!("{}={}", field.key, field.value))
+            .collect();
+        assert_eq!(fields, strings, "{}", path.display());
+        assert!(
+            module.init.is_some() || !text.contains(" init_module"),
+            "{}",
+            path.display()
         );
     }
 }
@@ -1445,4 +1495,106 @@ fn arm_kernel_modules_sweep_with_symbol_and_import_names() {
             assert!(text.contains(import), "{module}: {text}");
         }
     }
+}
+
+/// Module metadata of both Arm fixture modules, from demo_platform.c:
+/// MODULE_LICENSE/AUTHOR/DESCRIPTION/ALIAS (modpost adds `depends` and
+/// `vermagic` in demo_platform.mod.c), EXPORT_SYMBOL(demo_get_fops),
+/// EXPORT_SYMBOL_GPL(demo_rate_to_divider), module_init(demo_init) and
+/// module_exit(demo_exit). Clang keeps no local name for the aliased
+/// init and exit functions (nm in the readelf dump), so `function` is
+/// absent there.
+#[test]
+fn arm_kernel_module_metadata_matches_its_source() {
+    for (module, local_names) in [
+        ("demo_platform-gcc55.ko", true),
+        ("demo_platform-clang.ko", false),
+    ] {
+        let bytes = std::fs::read(arm_fixture(module)).unwrap();
+        let info = zword::linux_module::read(&bytes).unwrap();
+        assert_eq!(info.field("license"), Some("GPL"), "{module}");
+        assert_eq!(info.field("author"), Some("zword fixtures"), "{module}");
+        assert_eq!(
+            info.field("description"),
+            Some("ARM32 platform driver fixture"),
+            "{module}"
+        );
+        assert_eq!(
+            info.field("alias"),
+            Some("of:N*T*Cexample,demo"),
+            "{module}"
+        );
+        assert_eq!(info.field("depends"), Some(""), "{module}");
+        assert_eq!(
+            info.field("vermagic"),
+            Some("4.4.0 mod_unload ARMv5 p2v8 "),
+            "{module}"
+        );
+        let mut exports: Vec<_> = info
+            .exports
+            .iter()
+            .map(|export| (export.name.as_str(), export.symbol.as_deref(), export.kind))
+            .collect();
+        exports.sort_unstable();
+        assert_eq!(
+            exports,
+            [
+                ("demo_get_fops", Some("demo_get_fops"), "EXPORT_SYMBOL"),
+                (
+                    "demo_rate_to_divider",
+                    Some("demo_rate_to_divider"),
+                    "EXPORT_SYMBOL_GPL"
+                ),
+            ],
+            "{module}"
+        );
+        let init = info.init.as_ref().unwrap();
+        let exit = info.exit.as_ref().unwrap();
+        assert_eq!(
+            (init.symbol.as_str(), init.section.as_str(), init.evidence),
+            ("init_module", ".init.text", "this_module")
+        );
+        assert_eq!(
+            (exit.symbol.as_str(), exit.section.as_str(), exit.evidence),
+            ("cleanup_module", ".exit.text", "this_module")
+        );
+        let functions = (init.function.as_deref(), exit.function.as_deref());
+        if local_names {
+            assert_eq!(functions, (Some("demo_init"), Some("demo_exit")));
+        } else {
+            assert_eq!(functions, (None, None));
+        }
+    }
+    // Not a module: an x86-64 object without .modinfo or struct module.
+    assert!(zword::linux_module::read(&read_fixture("demo-x86_64.o")).is_none());
+}
+
+/// `inspect` and the first `symbols` page carry the module metadata.
+#[test]
+fn inspect_and_symbols_report_module_metadata() {
+    let scratch = Scratch::new("arm-modinfo");
+    let store = scratch.0.join("store");
+    let store = store.to_str().unwrap();
+    let path = arm_fixture("demo_platform-gcc55.ko");
+    let inspected = zword(&["inspect", path.to_str().unwrap()]);
+    let module = &inspected["linux_module"];
+    assert_eq!(module["init"]["function"], "demo_init");
+    assert!(
+        module["modinfo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field["key"] == "license" && field["value"] == "GPL")
+    );
+    let imported = zword(&["import", path.to_str().unwrap(), "--store", store]);
+    let id = imported["binary_id"].as_str().unwrap();
+    let first = zword(&["symbols", id, "--limit", "2", "--store", store]);
+    assert_eq!(first["linux_module"], *module);
+    let second = zword(&[
+        "symbols", id, "--offset", "2", "--limit", "2", "--store", store,
+    ]);
+    assert!(second.get("linux_module").is_none());
+    // An object that is not a module has none.
+    let other = zword(&["inspect", fixture("demo-x86_64.o").to_str().unwrap()]);
+    assert!(other.get("linux_module").is_none());
 }
